@@ -1,0 +1,15 @@
+export type { AppIdentifier } from "../window/AppIdentifier";
+export type { Screenshot } from "../window2/Screenshot";
+export type { AccessibilityState, WindowState } from "./GetWindowState";
+export type { App } from "./ListApps";
+export type { Window, WindowID } from "./Window";
+export type { Options } from "./Options";
+export type { PointerTarget } from "./PointerTarget";
+export type * as Click from "./Click";
+export type * as GetWindow from "./GetWindow";
+export type * as GetWindowState from "./GetWindowState";
+export type * as ListApps from "./ListApps";
+export type * as ListWindows from "./ListWindows";
+export type * as Move from "./Move";
+export type * as Scroll from "./Scroll";
+export type { Windows3ComputerUseClient as Client } from "./Windows3ComputerUseClient";

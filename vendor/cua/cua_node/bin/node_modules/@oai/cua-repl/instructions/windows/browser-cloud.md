@@ -1,0 +1,17 @@
+When using this cloud browser, use the first matching browser control option from the user's request:
+
+For an existing tab identified by URL in browser context:
+
+```javascript
+let tab = await cua.getTab({ url }, { browser: "cdp" });
+```
+
+Known tab ID (`tabId` or `providerTabId`):
+
+```javascript
+let tab = await cua.getTab(tabId, { browser: "cdp" });
+```
+
+Browser IDs:
+
+- `"cdp"`: the cloud browser.

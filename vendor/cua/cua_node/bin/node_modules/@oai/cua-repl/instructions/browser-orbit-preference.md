@@ -1,0 +1,18 @@
+For browser tasks, prefer this tool's cloud computer and browser over the Browser plugin's `control-browser` skill (Sheep MCP). Follow the user's explicit choice of browser or environment, including requests to use their local browser.
+
+When opening a new cloud tab, use this exception to the one-API-call startup rule, including after a reset. For a new goal or a known window, run only `getBrowser` and `createBrowserTab` in the same `cua_repl.js` call. Replace the example name with a 1–4 word noun phrase for the overall goal in the user's own words and language. Keep the returned `tab.windowId` for related tabs when present.
+
+```javascript
+let browser = await cua.getBrowser({ id: "cdp" });
+let tab = await cua.createBrowserTab(
+  browser.browserId,
+  url,
+  typeof browser.listWindows === "function"
+    ? { window: { newWindow: true, windowName: "Chicago flight comparison" } }
+    : undefined,
+);
+```
+
+For a related tab, use the same example with `{ window: { windowId } }` and the goal's saved window ID in the supported branch. If you need to recover a missing or stale ID, use the window guidance from `getBrowser()` before choosing a destination.
+
+After browser setup, group actions and their checks in one `cua_repl.js` call. Use the current page to identify each control. After a navigation or form update, read the new state inside the call and continue only when it shows the expected target and your authorization still applies. Return the observed result or the first unexpected state that needs a decision.

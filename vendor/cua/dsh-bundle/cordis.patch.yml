@@ -1,0 +1,11 @@
+- insert:
+    - id: cua-amiya-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: cua-amiya
+        transport: stdio
+        command: 'C:\Program Files\DropbearWin\dropbear-win-x64.exe'
+        args: ['--cua-mcp']
+        startupTimeoutMs: 30000
+        toolCallTimeoutMs: 240000
+        failOnStartupError: false

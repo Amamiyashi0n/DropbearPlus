@@ -1,0 +1,12 @@
+export type { Options } from "./Options";
+export type * as Click from "./Click";
+export type * as Close from "./Close";
+export type * as Drag from "./Drag";
+export type * as Move from "./Move";
+export type * as Paste from "./Paste";
+export type * as PressKey from "./PressKey";
+export type * as Scroll from "./Scroll";
+export type * as TypeText from "./TypeText";
+export type * as DragHandle from "../full-desktop/DragHandle";
+export type * as GetScreenshot from "../full-desktop/GetScreenshot";
+export type { WindowsDesktopClient as Client } from "./WindowsDesktopClient";

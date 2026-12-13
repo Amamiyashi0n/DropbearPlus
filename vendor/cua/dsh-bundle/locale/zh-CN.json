@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "cua-amiya 桌面控制",
+    "description": "cua-amiya：通过 js 工具中的 cua JavaScript API，代理可读取窗口无障碍树、截图，并对原生应用执行点击、输入等桌面自动化操作。",
+    "detail": "docs/DETAIL.md"
+  }
+}

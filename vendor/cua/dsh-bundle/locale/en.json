@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "cua-amiya Computer Use",
+    "description": "cua-amiya: the agent reads windows via accessibility trees, takes screenshots, and clicks/types in native apps through the cua JavaScript API in the js tool.",
+    "detail": "docs/DETAIL.md"
+  }
+}

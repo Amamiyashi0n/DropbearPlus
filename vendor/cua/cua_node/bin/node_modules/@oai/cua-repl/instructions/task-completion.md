@@ -1,0 +1,18 @@
+Each `cua_repl.js` call opens or continues a browser activity. Keep consecutive calls together. The activity stays open across messages until you emit completion commentary.
+
+**Manual takeover takes priority over the table below.** For a required manual browser step, call the documented takeover API before asking the user to act, unless takeover is already pending. Explain the required step in your final reply. Tab marking alone does not transfer control. While waiting for the user to finish and return control, emit no completion and make no CUA calls, even when answering side questions. The takeover API returning does not end this wait. When the user returns or unblocks you, resume browser work and apply the table. If they cancel, replace, or no longer need the browser work, close the activity before answering, even without another CUA call.
+
+Completion is a standalone assistant commentary message containing only `::browser-complete{title="<headline>"}`. Never put it in a tool call or final reply. Use 3–6 words starting with a past-tense verb to describe the observed outcome. Omit identifiers.
+
+After a user cancels pending browser work: commentary `::browser-complete{title="Stopped browser work"}`, then the final acknowledgement. No browser call is needed.
+
+For an open browser activity:
+
+| Next action                                   | Required output order                                                                     |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Another CUA call                              | Continue without completion.                                                              |
+| A non-CUA tool, final reply, or chat question | Finish required tab marking, emit completion, then take that action in the same response. |
+
+With no open activity, emit no completion. Later CUA use requires a fresh completion at the next table boundary.
+
+If you need a one-time sign-in code, information, or confirmation from the user, follow the table and ask in chat. One-time code entry alone does not require takeover.

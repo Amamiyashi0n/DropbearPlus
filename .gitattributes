@@ -1,1 +1,6 @@
 *.sh text eol=lf
+vendor/cua/cua_node/bin/node_modules/@oai/sky/bin/windows/swift/x64/cua-amiya-helper-swift.exe filter=lfs diff=lfs merge=lfs -text
+vendor/cua/cua_node/bin/node_repl.exe filter=lfs diff=lfs merge=lfs -text
+vendor/cua/host/cua-amiya-host.exe filter=lfs diff=lfs merge=lfs -text
+vendor/cua/cua_node/bin/node.exe filter=lfs diff=lfs merge=lfs -text
+vendor/cua/cua_node/bin/node_modules/@img/sharp-win32-x64/lib/libvips-42.dll filter=lfs diff=lfs merge=lfs -text

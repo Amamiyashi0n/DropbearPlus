@@ -1,0 +1,7 @@
+Users can open a task’s window to follow your work and return to it later. Choose the window where the user would expect to find the page again. If the page helps complete an earlier goal, call `cua.createBrowserTab(browserId, url, { window: { windowId } })` with that goal’s saved ID. Keep its steps together across websites and when the conversation returns to them after another task.
+
+For a goal the user would follow separately, open its first tab directly with `cua.createBrowserTab(browserId, url, { window: { newWindow: true, windowName: "Chicago flight comparison" } })` and keep the returned `windowId`. Use the user’s words and language to name what they want to accomplish. Choose a name that distinguishes the task (and still fits likely next steps toward the same goal). Use a short noun phrase of 1–4 words, sentence case, and no punctuation.
+
+If you’re continuing a task and its window ID is missing or stale, call `browser.listWindows()`. Use the name, tab titles, and URLs to identify the window. If you can’t identify it, open a new named window.
+
+In `browser.listWindows()`, a tab with `active: true` is selected in its own window, even if another window is in front. `claimStatus` shows whether a browser session is using the tab.

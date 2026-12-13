@@ -1,0 +1,1 @@
+When you use this cloud browser, mark the most useful live tab for the user to review before reporting the outcome in commentary. Use `tab.markDeliverable()` for a result or source, or `tab.markHandoff()` to preserve a page for a later turn. To give the user control of that page, use the documented takeover API.

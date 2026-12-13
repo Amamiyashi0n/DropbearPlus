@@ -4,12 +4,8 @@
 /target/
 /vendor/wsl-bridge/dist/
 /vendor/wsl-bridge/target/
-/release-notes.md/
 /release-notes.md
 /dropbear-win-data/
-
-# Local untracked study / reference materials
-/vendor/cua/
 
 # Python / editor / local state
 __pycache__/
@@ -20,3 +16,14 @@ __pycache__/
 *.exe
 *.dll
 *.bak*
+
+# Include the complete vendored CUA tree, including bundled binaries.
+!/vendor/cua/
+!/vendor/cua/**
+
+# Local runtime state from the historical CUA desktop profile.
+/vendor/cua/amiya-home/.sandbox/
+/vendor/cua/amiya-home/tmp/
+/vendor/cua/amiya-home/*.sqlite*
+/vendor/cua/amiya-home/config.toml
+/vendor/cua/amiya-home/installation_id
