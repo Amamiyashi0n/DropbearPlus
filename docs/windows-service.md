@@ -2,6 +2,16 @@
 
 `DropbearWin` 可以前台运行，也可以由 Windows SCM 作为服务运行。SSH 账号独立于 Windows 账号，服务默认以 LocalSystem 身份执行。用 `__dropbear_win_probe__` 核对实际 Windows 身份。
 
+## 双击启动与故障排查
+
+双击发布版 EXE 后，窗口显示版本、架构、管理员权限、路径和每一步的耗时。出现 `[OK]` 或 `[ERROR]` 后，按回车或关闭窗口才退出诊断。首次设置时密码输入不回显。若出现 UAC，详细安装过程会显示在管理员窗口。
+
+- 选择安装服务后，等待 SSH 工作进程就绪再关闭窗口。服务在后台运行，随 Windows 自动启动。
+- 首次使用时若不安装服务，可在第二个提示选择临时后台运行。此模式会显示 PID 和停止命令，关闭诊断窗口后仍运行，注销后不会自动启动。两个提示都拒绝则不启动。
+- 双击已安装的程序会查询服务状态，避免重复监听。同一目录外的新安装包仍走原有重装确认流程。
+- 诊断日志位于 `%TEMP%\DropbearWin-startup-*.log`。临时后台服务另有 `%TEMP%\DropbearWin-portable-*.log`。已安装服务的日志默认在 `%ProgramData%\DropbearWin\service.log`，使用自定义数据目录时保存在该目录。诊断日志仅记录运行步骤，不录制键盘输入。
+- 如果双击连第一行都没有显示，从已打开的 PowerShell 在发布目录执行 `& (Get-Item .\dropbear-win-x64-*.exe).FullName --startup-console`，查看系统加载错误和 `$LASTEXITCODE`。系统加载程序失败时可能还没有创建日志。常规命令行、MCP 与服务模式不增加暂停。
+
 ## 安装与配置
 
 在管理员 PowerShell 中运行：

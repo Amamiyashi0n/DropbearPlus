@@ -15,6 +15,7 @@ Options:\n\
   -p, --port <port>              Listen port (default: 22)\n\
   -b, --bind <addr>              Bind address (default: 0.0.0.0)\n\
   --data-dir <dir>               Override data directory (account.conf, authorized_keys, host key)\n\
+  --startup-console              Interactive startup diagnostics (Windows console only)\n\
   --setup                        Interactive first-run SSH account & password setup\n\
   --set-account <user> <pass>    Create/update PBKDF2-SHA256 account file and exit\n\
   --service [name]               Run as Windows SCM service (default name: DropbearWin)\n\
@@ -90,6 +91,8 @@ fn main() {
     let mut do_setup = false;
     let mut run_as_service = false;
     let mut do_install = false;
+    #[cfg(windows)]
+    let mut startup_console = args.is_empty();
     let mut check_port22 = false;
     let mut elevated_relaunch = false;
     let mut do_uninstall = false;
@@ -298,6 +301,8 @@ fn main() {
                 }
                 service_name = args[i].clone();
             }
+            #[cfg(windows)]
+            "--startup-console" => startup_console = true,
             "--install-autostart" => {
                 do_install = true;
             }
@@ -501,6 +506,28 @@ fn main() {
         env::remove_var("DROPBEAR_WIN_DATA_DIR");
     }
 
+    let install_opts = service::InstallOptions {
+        service_name: service_name.clone(),
+        port,
+        bind_addr: bind_addr.clone(),
+        data_dir: data_dir.clone(),
+        elevated_relaunch,
+    };
+
+    #[cfg(windows)]
+    if startup_console {
+        if service::is_interactive_console()
+            && std::io::IsTerminal::is_terminal(&std::io::stdout())
+            && env::var_os("SSH_CONNECTION").is_none()
+            && !run_as_supervisor && set_account.is_none() && !do_setup
+        {
+            process::exit(service::startup::run(&install_opts, do_install));
+        } else if !args.is_empty() {
+            eprintln!("--startup-console requires a local interactive Windows console");
+            process::exit(2);
+        }
+    }
+
     let accounts = match AccountStore::new(data_dir.clone()) {
         Ok(a) => a,
         Err(e) => {
@@ -529,14 +556,6 @@ fn main() {
             return;
         }
     }
-
-    let install_opts = service::InstallOptions {
-        service_name: service_name.clone(),
-        port,
-        bind_addr: bind_addr.clone(),
-        data_dir: data_dir.clone(),
-        elevated_relaunch,
-    };
 
     if do_install {
         if !accounts.has_account() {

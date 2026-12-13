@@ -1,4 +1,6 @@
 pub mod hot_upgrade;
+#[cfg(windows)]
+pub mod startup;
 #[cfg(any(windows, test))]
 mod port22;
 
@@ -695,6 +697,12 @@ mod win_scm {
         data_dir: Option<PathBuf>,
     }
 
+    static ELEVATED_CONSOLE_FINISHED: OnceLock<()> = OnceLock::new();
+
+    pub(super) fn elevated_console_finished() -> bool {
+        ELEVATED_CONSOLE_FINISHED.get().is_some()
+    }
+
     static SVC_CFG: OnceLock<ServiceConfig> = OnceLock::new();
     static STATUS_HANDLE: Mutex<isize> = Mutex::new(0);
     static SHUTDOWN_TX: Mutex<Option<oneshot::Sender<()>>> = Mutex::new(None);
@@ -1211,7 +1219,7 @@ mod win_scm {
         1
     }
 
-    fn log_service_error(data_dir: Option<&Path>, msg: &str) {
+    fn log_service_event(data_dir: Option<&Path>, msg: &str) {
         let dir = data_dir
             .map(|p| p.to_path_buf())
             .or_else(account::installed_data_path)
@@ -1290,7 +1298,10 @@ mod win_scm {
             return;
         }
         *STATUS_HANDLE.lock().unwrap() = h as isize;
-        set_status(SERVICE_START_PENDING, NO_ERROR, 5000);
+        set_status(SERVICE_START_PENDING, NO_ERROR, 30000);
+        log_service_event(cfg.data_dir.as_deref(), &format!(
+            "[startup] {} PID {} loading account for {}:{}", crate::agent::SERVER_VERSION,
+            std::process::id(), cfg.bind_addr, cfg.port));
 
         let (tx, rx) = oneshot::channel::<()>();
         *SHUTDOWN_TX.lock().unwrap() = Some(tx);
@@ -1301,7 +1312,7 @@ mod win_scm {
         {
             Ok(r) => r,
             Err(e) => {
-                log_service_error(
+                log_service_event(
                     cfg.data_dir.as_deref(),
                     &format!("service runtime build failed: {}", e),
                 );
@@ -1313,7 +1324,7 @@ mod win_scm {
         let accounts = match AccountStore::new(cfg.data_dir.clone()) {
             Ok(a) => a,
             Err(e) => {
-                log_service_error(
+                log_service_event(
                     cfg.data_dir.as_deref(),
                     &format!("service AccountStore init failed: {}", e),
                 );
@@ -1322,7 +1333,7 @@ mod win_scm {
             }
         };
         if let Err(e) = accounts.load_account() {
-            log_service_error(
+            log_service_event(
                 Some(&accounts.data_dir),
                 &format!(
                     "service requires an existing account.conf ({}); run interactive setup or --set-account first",
@@ -1333,18 +1344,24 @@ mod win_scm {
             return;
         }
 
-        set_status(SERVICE_RUNNING, NO_ERROR, 0);
-        let res = rt.block_on(crate::hot_upgrade::run_supervisor_with_shutdown(
+        log_service_event(Some(&accounts.data_dir), "[startup] Preparing host key, listener and worker");
+        let res = rt.block_on(crate::hot_upgrade::run_service_supervisor(
             &cfg.service_name,
             &cfg.bind_addr,
             cfg.port,
             accounts,
+            |worker| {
+                log_service_event(cfg.data_dir.as_deref(), &format!(
+                    "[ready] {}:{} supervisor PID {} worker PID {worker}",
+                    cfg.bind_addr, cfg.port, std::process::id()));
+                set_status(SERVICE_RUNNING, NO_ERROR, 0);
+            },
             async {
                 let _ = rx.await;
             },
         ));
         if let Err(ref e) = res {
-            log_service_error(
+            log_service_event(
                 cfg.data_dir.as_deref(),
                 &format!("service exited with error: {}", e),
             );
@@ -1493,7 +1510,15 @@ mod win_scm {
                 relaunch.push("--data-dir".to_string());
                 relaunch.push(d.to_string_lossy().into_owned());
             }
-            return request_uac_elevation(&relaunch);
+            if startup::active() {
+                relaunch.push("--startup-console".into());
+                startup::note("Requesting administrator privileges. Continue in the elevated console...");
+            }
+            let result = request_uac_elevation(&relaunch);
+            if startup::active() && result.is_ok() {
+                let _ = ELEVATED_CONSOLE_FINISHED.set(());
+            }
+            return result;
         }
 
         let state = inspect_existing_service_state(&opts.service_name);
@@ -1527,11 +1552,15 @@ mod win_scm {
             .or_else(account::installed_data_path)
             .unwrap_or_else(|| source_data_dir.to_path_buf());
 
+        startup::note(format_args!("Service state: {state:?}. Install path: {}", installed_exe.display()));
+        startup::note(format_args!("Service data: {}. Service log: {}", target_data_dir.display(), target_data_dir.join("service.log").display()));
+        startup::note(format_args!("Checking listener on {}:{}...", opts.bind_addr, opts.port));
         let migration = ssh_migration::prepare(opts)?;
         let reinstall = state == ServiceInstallState::ReinstallingManaged;
         if reinstall && !install_cleanup::managed(&install_dir).map_err(|e| e.to_string())? {
             return Err("Missing managed installation marker".into());
         }
+        startup::note("Preparing SSH account, host key and directory permissions...");
         secure_installed_data_dir(&target_data_dir)?;
         let mut identity = if reinstall && !paths_equivalent(source_data_dir, &target_data_dir) {
             Some(reinstall::Replacement::prepare(source_data_dir, &target_data_dir)?)
@@ -1565,6 +1594,7 @@ mod win_scm {
         let mut previous = None;
         let mut unregistered = false;
         let mut was_running = false;
+        startup::note("Opening Windows Service Control Manager...");
         let scm_result: Result<(), String> = (|| unsafe {
             let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_ALL_ACCESS);
             if scm.is_null() {
@@ -1596,6 +1626,7 @@ mod win_scm {
                     was_running = status.dwCurrentState == SERVICE_RUNNING;
                     previous = Some(command);
                 }
+                startup::note(format_args!("Stopping previous service {}...", opts.service_name));
                 stop_service_for_replacement(handle, &opts.service_name)?;
                 Some(service)
             };
@@ -1608,6 +1639,7 @@ mod win_scm {
             }
             fs::create_dir_all(&install_dir).map_err(|e| format!("Create install directory: {e}"))?;
 
+            startup::note("Installing the executable and uninstall script...");
             let prepare_files = (|| -> io::Result<()> {
                 if !paths_equivalent(&current_exe, &installed_exe) {
                     let stage = sibling_stage_path(&installed_exe);
@@ -1643,6 +1675,7 @@ mod win_scm {
                 unregistered = true;
             }
             let command = to_wide(&build_service_binary_path(&installed_exe, opts));
+            startup::note(format_args!("Registering automatic service {}...", opts.service_name));
             let new_registration = existing.is_none();
             let svc = if let Some(service) = existing {
                 if ChangeServiceConfigW(
@@ -1656,11 +1689,17 @@ mod win_scm {
             } else {
                 create_managed_service(manager.0, &name_w, &command)?
             };
+            startup::note("Starting service. Waiting for TCP bind and SSH worker...");
+            let log_offset = fs::metadata(target_data_dir.join("service.log")).map_or(0, |m| m.len());
             let started = match &migration {
                 Some(plan) => plan.start(manager.0, svc.0, &opts.service_name),
                 None => start_registered(svc.0),
             };
+            if startup::active() {
+                startup::show_service_log(&target_data_dir, log_offset);
+            }
             if let Err(e) = started {
+                startup::note(format_args!("Service startup failed: {e}. Rolling back..."));
                 if new_registration {
                     stop_service_for_replacement(svc.0, &opts.service_name)?;
                     delete_registration(manager.0, &name_w, svc)?;
@@ -1721,6 +1760,7 @@ mod win_scm {
             let _ = fs::remove_file(&backup_exe);
         }
 
+        startup::note("Service is running. Refreshing CLI, embedded CUA and MCP configuration...");
         let cleanup = refresh_installed_cli(&installed_exe)
             .map_err(|e| format!("Service installed, but CLI refresh or cleanup failed: {e}"))?;
         println!("Embedded CUA MCP: {}", install_dir.join("cua-mcp.exe").display());

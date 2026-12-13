@@ -160,7 +160,7 @@ impl AccountStore {
     }
 
     /// Interactive first-run SSH account and password setup.
-    /// Reads username and password with normal console echo (no echo suppression).
+    /// Hide passwords on an interactive Windows console, including the startup diagnostics window.
     pub fn prompt_first_run_setup(&self) -> Result<String, String> {
         let stdin = std::io::stdin();
         let mut reader = stdin.lock();
@@ -182,11 +182,15 @@ impl AccountStore {
             return Err("invalid or empty username".to_string());
         }
 
+        #[cfg(windows)]
+        let _echo_guard = ConsoleEcho::hide()?;
         loop {
             let _ = write!(writer, "SSH password: ");
             let _ = writer.flush();
             let password = read_trimmed_line(reader)?
                 .ok_or_else(|| "setup cancelled: no password provided".to_string())?;
+            #[cfg(windows)]
+            if _echo_guard.is_some() { let _ = writeln!(writer); }
             if password.is_empty() {
                 let _ = writeln!(writer, "Password cannot be empty. Please try again.");
                 continue;
@@ -195,6 +199,8 @@ impl AccountStore {
             let _ = writer.flush();
             let confirm = read_trimmed_line(reader)?
                 .ok_or_else(|| "setup cancelled: password confirmation aborted".to_string())?;
+            #[cfg(windows)]
+            if _echo_guard.is_some() { let _ = writeln!(writer); }
             if password == confirm {
                 self.write_account(&username, &password)?;
                 let _ = writeln!(writer, "Configuration created in {}", self.data_dir.display());
@@ -382,5 +388,36 @@ mod tests {
             .unwrap();
         assert!(rt.block_on(store.verify_password("admin", "secret99")));
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+
+#[cfg(windows)]
+struct ConsoleEcho(windows_sys::Win32::Foundation::HANDLE, u32);
+
+#[cfg(windows)]
+impl ConsoleEcho {
+    fn hide() -> Result<Option<Self>, String> {
+        use windows_sys::Win32::System::Console::{
+            GetConsoleMode, GetStdHandle, SetConsoleMode, ENABLE_ECHO_INPUT, STD_INPUT_HANDLE,
+        };
+        unsafe {
+            let input = GetStdHandle(STD_INPUT_HANDLE);
+            let mut mode = 0;
+            if GetConsoleMode(input, &mut mode) == 0 {
+                return Ok(None);
+            }
+            if SetConsoleMode(input, mode & !ENABLE_ECHO_INPUT) == 0 {
+                return Err(format!("Cannot hide password input: {}", std::io::Error::last_os_error()));
+            }
+            Ok(Some(Self(input, mode)))
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ConsoleEcho {
+    fn drop(&mut self) {
+        unsafe { windows_sys::Win32::System::Console::SetConsoleMode(self.0, self.1); }
     }
 }

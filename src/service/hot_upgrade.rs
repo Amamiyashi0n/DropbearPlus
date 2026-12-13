@@ -158,6 +158,7 @@ pub fn cli_hot_status(_service_name: &str) -> Result<String, String> {
 
 #[cfg(windows)]
 pub use imp::{
+    run_service_supervisor,
     cli_hot_reload, cli_hot_status, cli_hot_upgrade, run_supervisor_with_shutdown, run_worker,
 };
 
@@ -1054,6 +1055,20 @@ mod imp {
     where
         F: Future<Output = ()> + Send,
     {
+        run_service_supervisor(service_name, bind_addr, port, accounts, |_| {}, shutdown).await
+    }
+
+    pub async fn run_service_supervisor<F>(
+        service_name: &str,
+        bind_addr: &str,
+        port: u16,
+        accounts: AccountStore,
+        ready: impl FnOnce(u32),
+        shutdown: F,
+    ) -> Result<(), String>
+    where
+        F: Future<Output = ()> + Send,
+    {
         ensure_winsock_initialized();
         // Ensure hostkey exists before spawning the first worker so all workers share one key.
         let _ = accounts.load_or_create_hostkey()?;
@@ -1097,7 +1112,9 @@ mod imp {
             first_worker.pid,
             control_pipe_name(service_name)
         );
+        let worker_pid = first_worker.pid;
         initial_state.active = Some(first_worker);
+        ready(worker_pid);
 
         let state = Arc::new(Mutex::new(initial_state));
 
