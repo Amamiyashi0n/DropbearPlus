@@ -24,7 +24,7 @@ sc.exe qc DropbearWin
 sc.exe query DropbearWin
 ```
 
-内置安装把 EXE 放到系统盘的 `Program Files\DropbearWin`，将 `account.conf`、`hostkey_ed25519_openssh` 和 `authorized_keys` 迁移到 `%ProgramData%\DropbearWin` 后注册自动启动服务。首次安装遇到残留的不同配置会报冲突。无有效账号时，可先用 `--setup` 或 `--set-account <user> <pass>` 初始化。安装会生成 CLI shims 和 `uninstall-dropbear-service.cmd`。MCP 直接用 EXE 的 `--mcp` 或 `--cua-mcp`，无外置脚本。
+内置安装把 EXE 放到系统盘的 `Program Files\DropbearWin`，将 `account.conf`、`hostkey_ed25519_openssh` 和 `authorized_keys` 迁移到 `%ProgramData%\DropbearWin` 后注册自动启动服务。即使 Windows 服务已经删除，默认安装也会用本次便携版的 SSH 账号和密钥替换 ProgramData 中残留的旧身份。缺少新主机密钥时会重新生成，缺少新授权公钥时不会继承旧授权。启动失败时会尝试恢复旧身份。日志、RDP 配置和其他用户文件不受影响。显式指定的数据目录仍按原配置使用。无有效账号时，可先用 `--setup` 或 `--set-account <user> <pass>` 初始化。安装会生成 CLI shims 和 `uninstall-dropbear-service.cmd`。MCP 直接用 EXE 的 `--mcp` 或 `--cua-mcp`，无外置脚本。
 
 ### 从 Windows OpenSSH 切换到 DropbearWin
 

@@ -1562,11 +1562,13 @@ mod win_scm {
         }
         startup::note("Preparing SSH account, host key and directory permissions...");
         secure_installed_data_dir(&target_data_dir)?;
-        let mut identity = if reinstall && !paths_equivalent(source_data_dir, &target_data_dir) {
-            Some(reinstall::Replacement::prepare(source_data_dir, &target_data_dir)?)
-        } else {
-            None
-        };
+        let mut identity = reinstall::Replacement::for_install(
+            state, opts, source_data_dir, &target_data_dir,
+        )?;
+        let stale_identity = state == ServiceInstallState::NotInstalled && identity.is_some();
+        if stale_identity {
+            startup::note("Found SSH data from a previous installation. Using the validated portable account and keys with rollback protection.");
+        }
         if reinstall && identity.is_none() {
             // An explicit --data-dir is the chosen service store, never a
             // directory to erase or a reason to fall back to ProgramData.
@@ -1614,6 +1616,9 @@ mod win_scm {
                 None
             } else {
                 let service = ServiceHandle(handle);
+                if stale_identity {
+                    return Err("A service registration appeared during installation. SSH data was not replaced. Retry installation.".into());
+                }
                 if reinstall {
                     let command = query_service_command(handle).ok_or("Cannot read installed service command")?;
                     if !service_exe(&command).is_some_and(|path| paths_equivalent(&path, &installed_exe)) {

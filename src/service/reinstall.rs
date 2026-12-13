@@ -1,6 +1,7 @@
 //! Stage SSH identity before stopping the service. Both sides of every rename
 //! stay in the protected data directory, including the rollback copies.
 use super::{install_cleanup::direct_entry, migrate_data_files_strict, paths_equivalent};
+use super::{InstallOptions, ServiceInstallState, DEFAULT_SERVICE_NAME};
 use crate::account::AccountStore;
 use std::{fs, io, path::{Path, PathBuf}};
 
@@ -24,6 +25,34 @@ pub(super) struct Replacement {
 }
 
 impl Replacement {
+    // A removed SCM registration can leave the entire SSH identity behind.
+    // Replace the data transactionally, without trying to delete a missing service.
+    pub(super) fn for_install(
+        state: ServiceInstallState,
+        opts: &InstallOptions,
+        source: &Path,
+        target: &Path,
+    ) -> Result<Option<Self>, String> {
+        if paths_equivalent(source, target) {
+            return Ok(None);
+        }
+        match state {
+            ServiceInstallState::ReinstallingManaged => Self::prepare(source, target).map(Some),
+            ServiceInstallState::NotInstalled
+                if opts.data_dir.is_none()
+                    && opts.service_name.eq_ignore_ascii_case(DEFAULT_SERVICE_NAME) =>
+            {
+                for name in IDENTITY {
+                    if regular(&target.join(name)).map_err(|e| e.to_string())? {
+                        return Self::prepare(source, target).map(Some);
+                    }
+                }
+                Ok(None)
+            }
+            _ => Ok(None),
+        }
+    }
+
     pub(super) fn prepare(source: &Path, target: &Path) -> Result<Self, String> {
         if paths_equivalent(source, target) {
             return Err("Reinstall requires a separate portable account directory".into());
@@ -105,6 +134,80 @@ impl Drop for Replacement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_service_with_old_programdata_uses_new_portable_identity() {
+        let base = std::env::temp_dir().join(format!("dbw-stale-{}", rand::random::<u64>()));
+        let src = base.join("portable");
+        let dst = base.join("programdata");
+        let old = AccountStore::new(Some(dst.clone())).unwrap();
+        let new = AccountStore::new(Some(src.clone())).unwrap();
+        let opts = InstallOptions {
+            service_name: DEFAULT_SERVICE_NAME.into(),
+            port: 22,
+            bind_addr: "0.0.0.0".into(),
+            data_dir: None,
+            elevated_relaunch: false,
+        };
+        let plan = || Replacement::for_install(ServiceInstallState::NotInstalled, &opts, &src, &dst);
+        assert!(plan().unwrap().is_none());
+        old.write_account("user", "old-fixture").unwrap();
+        old.load_or_create_hostkey().unwrap();
+        fs::write(old.authorized_keys_path(), b"old public key").unwrap();
+        fs::write(dst.join("service.log"), b"keep").unwrap();
+        let previous = IDENTITY.map(|name| fs::read(dst.join(name)).unwrap());
+        fs::write(new.account_path(), b"invalid").unwrap();
+        assert!(plan().is_err());
+        assert!(!dst.join(".ssh-reinstall").exists());
+
+        new.write_account("user", "new-fixture").unwrap();
+        let mut tx = plan().unwrap().unwrap();
+        tx.apply().unwrap();
+        assert_eq!(fs::read(old.account_path()).unwrap(), fs::read(new.account_path()).unwrap());
+        assert!(!old.authorized_keys_path().exists());
+        drop(tx); // Registration or startup failed.
+        assert_eq!(previous, IDENTITY.map(|name| fs::read(dst.join(name)).unwrap()));
+
+        let mut tx = plan().unwrap().unwrap();
+        tx.apply().unwrap();
+        tx.commit().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        assert!(rt.block_on(old.verify_password("user", "new-fixture")));
+        assert!(!rt.block_on(old.verify_password("user", "old-fixture")));
+        assert_ne!(fs::read(old.hostkey_path()).unwrap(), previous[1]);
+        assert!(!old.authorized_keys_path().exists());
+        assert!(!dst.join(".ssh-reinstall").exists());
+        assert_eq!(fs::read(dst.join("service.log")).unwrap(), b"keep");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn stale_keys_alone_are_not_inherited_or_removed_from_explicit_stores() {
+        let base = std::env::temp_dir().join(format!("dbw-keys-{}", rand::random::<u64>()));
+        let src = base.join("portable");
+        let dst = base.join("target");
+        let new = AccountStore::new(Some(src.clone())).unwrap();
+        new.write_account("new", "fixture").unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        fs::write(dst.join("authorized_keys"), b"old key").unwrap();
+        let mut opts = InstallOptions {
+            service_name: DEFAULT_SERVICE_NAME.into(),
+            port: 22,
+            bind_addr: "0.0.0.0".into(),
+            data_dir: Some(dst.clone()),
+            elevated_relaunch: false,
+        };
+        let state = ServiceInstallState::NotInstalled;
+        assert!(Replacement::for_install(state, &opts, &src, &dst).unwrap().is_none());
+        opts.data_dir = None;
+        assert!(Replacement::for_install(state, &opts, &dst, &dst).unwrap().is_none());
+        let mut tx = Replacement::for_install(state, &opts, &src, &dst).unwrap().unwrap();
+        tx.apply().unwrap();
+        tx.commit().unwrap();
+        assert!(!dst.join("authorized_keys").exists());
+        assert!(dst.join("account.conf").exists());
+        fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn interrupted_swap_restores_the_previous_password() {
