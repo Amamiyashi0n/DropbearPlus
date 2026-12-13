@@ -6,7 +6,9 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 DIST_DIR="$PROJECT_ROOT/dist"
 WSL_BRIDGE_DIR="$PROJECT_ROOT/vendor/wsl-bridge"
 
-export PATH="$HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+export PATH="$HOME/.cargo/bin:$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+
+cd "$PROJECT_ROOT"
 
 ARCH="all"
 JOBS="$(nproc 2>/dev/null || echo 4)"
@@ -52,10 +54,10 @@ share ONE Cargo cache: ${CARGO_TARGET_DIR:-${DROPBEAR_BUILD_ROOT:-~/.cache/dropb
 Options:
   -a, --architecture <x64|x86|all>  Target architecture (default: all)
   -j, --jobs <N>                    Parallel Cargo jobs (default: nproc)
-      --test                        Run host unit tests (cargo test --bins) before cross-building
+      --test                        Run host unit tests (cargo test --lib --bins) before cross-building
       --test-only                   Run host unit tests only (reusing the unified Cargo cache)
       --clean                       Remove dist/ and the unified Cargo cache before running
-      --no-wsl-bridge               Skip rebuilding companion wsl-bridge.exe
+      --no-wsl-bridge               Reuse cached embedded bridge if available
   -h, --help                        Show this help
 EOF
       exit 0
@@ -74,6 +76,25 @@ case "$ARCH" in
     exit 2
     ;;
 esac
+
+# Package only committed sources. Tests alone may exercise work in progress.
+require_clean_commit() {
+  local head changes
+  head=$(git rev-parse --verify HEAD) || { echo "Commit the project before building." >&2; exit 1; }
+  changes=$(git status --porcelain --untracked-files=all) || exit 1
+  if [[ -n "$changes" || "$head" != "$DROPBEAR_GIT_REVISION" ]]; then
+    echo "Release blocked: commit all changes with git commit and build again." >&2
+    printf '%s\n' "$changes" | sed -n '1,12p' >&2
+    exit 1
+  fi
+}
+unset DROPBEAR_GIT_REVISION
+if [[ "$TEST_ONLY" -eq 0 ]]; then
+  DROPBEAR_GIT_REVISION=$(git rev-parse --verify HEAD)
+  export DROPBEAR_GIT_REVISION
+  require_clean_commit
+  echo "Git revision: $DROPBEAR_GIT_REVISION"
+fi
 
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="x86_64-w64-mingw32-gcc"
 export CC_x86_64_pc_windows_gnu="x86_64-w64-mingw32-gcc"
@@ -125,8 +146,8 @@ echo "  jobs   : $JOBS"
 echo "  target : $CARGO_TARGET_DIR"
 
 if [[ "$DO_TEST" -eq 1 ]]; then
-  echo "=== [test] Running host unit tests (cargo test --bins) ==="
-  (cd "$PROJECT_ROOT" && cargo test --bins -j "$JOBS")
+  echo "=== [test] Running host unit tests (cargo test --lib --bins) ==="
+  (cd "$PROJECT_ROOT" && cargo test --lib --bins -j "$JOBS")
   prune_old_crate_hashes "$CARGO_TARGET_DIR/debug/build/dropbear-win"
 fi
 
@@ -134,8 +155,11 @@ if [[ "$TEST_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
-if [[ "$SKIP_WSL_BRIDGE" -eq 0 ]]; then rm -rf "$DIST_DIR"; fi
-mkdir -p "$DIST_DIR"
+BUILD_DIR="$PROJECT_ROOT/build"
+mkdir -p "$BUILD_DIR"
+STAGE="$(mktemp -d "$BUILD_DIR/package.XXXXXXXX")"
+trap 'rm -rf -- "$STAGE"' EXIT
+export DROPBEAR_WSL_BRIDGE="$(realpath "$CARGO_TARGET_DIR")/x86_64-pc-windows-gnu/release/wsl-bridge.exe"
 
 if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
   echo "  x64cc  : $(x86_64-w64-mingw32-gcc --version | head -n 1)"
@@ -145,65 +169,77 @@ if command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then
 fi
 
 # 1. Build companion wsl-bridge (sharing the same CARGO_TARGET_DIR)
-if [[ "$SKIP_WSL_BRIDGE" -eq 0 ]] && [[ -f "$WSL_BRIDGE_DIR/Cargo.toml" ]] && command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+if [[ "$SKIP_WSL_BRIDGE" -eq 0 || ! -s "$DROPBEAR_WSL_BRIDGE" ]]; then
   if [[ -f "$WSL_BRIDGE_DIR/src/broker_linux.rs" ]]; then
     echo "=== [1/4] Compiling static Rust Linux broker (x86_64-unknown-linux-musl) ==="
+    export DROPBEAR_BROKER_BIN="$(realpath "$CARGO_TARGET_DIR")/broker-linux.bin"
     rustc --edition 2021 --target x86_64-unknown-linux-musl \
       -C opt-level=z -C lto=fat -C codegen-units=1 -C panic=abort \
       -C strip=symbols -C target-feature=+crt-static \
       "$WSL_BRIDGE_DIR/src/broker_linux.rs" \
-      -o "$WSL_BRIDGE_DIR/src/broker-linux.bin"
-    echo "  broker-linux.bin: $(stat -c%s "$WSL_BRIDGE_DIR/src/broker-linux.bin") bytes"
+      -o "$DROPBEAR_BROKER_BIN"
+    echo "  broker-linux.bin: $(stat -c%s "$DROPBEAR_BROKER_BIN") bytes"
   fi
 
   echo "=== [2/4] Cross-compiling wsl-bridge.exe (x86_64-pc-windows-gnu) ==="
   (cd "$WSL_BRIDGE_DIR" && cargo build --release --target x86_64-pc-windows-gnu -j "$JOBS")
-  cp -f "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/wsl-bridge.exe" "$DIST_DIR/wsl-bridge.exe"
   prune_old_crate_hashes "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/build/wsl-bridge"
 fi
+
+test -s "$DROPBEAR_WSL_BRIDGE" || { echo "Missing embedded WSL bridge" >&2; exit 1; }
 
 # 2. Build DropbearWin x64
 if [[ "$ARCH" == "x64" || "$ARCH" == "all" ]]; then
   echo "=== [3/4] Cross-compiling dropbear-win-x64.exe (x86_64-pc-windows-gnu) ==="
-  (cd "$PROJECT_ROOT" && cargo build --release --target x86_64-pc-windows-gnu -j "$JOBS")
-  cp -f "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/dropbear-win.exe" "$DIST_DIR/dropbear-win-x64.exe"
+  (cd "$PROJECT_ROOT" && cargo build --release --bin dropbear-win --target x86_64-pc-windows-gnu -j "$JOBS")
+  cp -f "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/dropbear-win.exe" "$STAGE/dropbear-win-x64.exe"
   prune_old_crate_hashes "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/build/dropbear-win"
 fi
 
 # 3. Build DropbearWin x86
 if [[ "$ARCH" == "x86" || "$ARCH" == "all" ]]; then
   echo "=== [4/4] Cross-compiling dropbear-win-x86.exe (i686-pc-windows-gnu) ==="
-  (cd "$PROJECT_ROOT" && cargo build --release --target i686-pc-windows-gnu --features rquickjs/bindgen -j "$JOBS")
-  cp -f "$CARGO_TARGET_DIR/i686-pc-windows-gnu/release/dropbear-win.exe" "$DIST_DIR/dropbear-win-x86.exe"
+  (cd "$PROJECT_ROOT" && cargo build --release --bin dropbear-win --target i686-pc-windows-gnu --features rquickjs/bindgen -j "$JOBS")
+  cp -f "$CARGO_TARGET_DIR/i686-pc-windows-gnu/release/dropbear-win.exe" "$STAGE/dropbear-win-x86.exe"
   prune_old_crate_hashes "$CARGO_TARGET_DIR/i686-pc-windows-gnu/release/build/dropbear-win"
 fi
 
-# 4. Verify PE headers & generate dist/build-manifest.json
+# 4. Verify PE headers & generate build/build-manifest.json
 echo "=== Verifying PE artifacts ==="
-if [[ -f "$DIST_DIR/dropbear-win-x64.exe" ]]; then
-  file "$DIST_DIR/dropbear-win-x64.exe"
-  x86_64-w64-mingw32-objdump -p "$DIST_DIR/dropbear-win-x64.exe" | grep 'DLL Name:' | sort -u
+if [[ -f "$STAGE/dropbear-win-x64.exe" ]]; then
+  file "$STAGE/dropbear-win-x64.exe"
+  x86_64-w64-mingw32-objdump -p "$STAGE/dropbear-win-x64.exe" | grep 'DLL Name:' | sort -u
 fi
-if [[ -f "$DIST_DIR/dropbear-win-x86.exe" ]]; then
-  file "$DIST_DIR/dropbear-win-x86.exe"
-  i686-w64-mingw32-objdump -p "$DIST_DIR/dropbear-win-x86.exe" | grep 'DLL Name:' | sort -u
+if [[ -f "$STAGE/dropbear-win-x86.exe" ]]; then
+  file "$STAGE/dropbear-win-x86.exe"
+  i686-w64-mingw32-objdump -p "$STAGE/dropbear-win-x86.exe" | grep 'DLL Name:' | sort -u
 fi
 
-python3 - "$DIST_DIR" <<'PYEOF'
-import datetime, hashlib, json, pathlib, sys
+require_clean_commit
+python3 - "$STAGE" "$ARCH" "$DROPBEAR_WSL_BRIDGE" <<'PYEOF'
+import datetime, hashlib, json, os, pathlib, re, sys
 
-dist = pathlib.Path(sys.argv[1])
-specs = [
-    ("dropbear-win-x64.exe", "x64"),
-    ("dropbear-win-x86.exe", "x86"),
-    ("wsl-bridge.exe", "x64"),
-]
+commit = os.environ["DROPBEAR_GIT_REVISION"]
+version = re.search(r'^version\s*=\s*"([^"]+)"', pathlib.Path("Cargo.toml").read_text(), re.M)[1]
+version = f"{version}.git{commit[:8]}"
+server_version = f"DropbearWin-{version}"
+
+stage = pathlib.Path(sys.argv[1])
+arches = ("x64", "x86") if sys.argv[2] == "all" else (sys.argv[2],)
+bridge = pathlib.Path(sys.argv[3]).read_bytes()
 artifacts = []
-for name, arch in specs:
-    p = dist / name
-    if not p.is_file():
-        continue
-    data = p.read_bytes()
+for arch in arches:
+    name = f"dropbear-win-{arch}.exe"
+    source = stage / name
+    name = f"dropbear-win-{arch}-{version}.exe"
+    data = source.read_bytes()
+    if server_version.encode() not in data or commit.encode() not in data:
+        raise SystemExit(f"{name} does not match {server_version} ({commit})")
+    if not bridge.startswith(b"MZ") or bridge not in data:
+        raise SystemExit(f"{name} is missing the embedded WSL bridge")
+    if b"--cua-mcp" not in data:
+        raise SystemExit(f"{name} is missing the embedded CUA entry")
+    source.rename(stage / name)
     artifacts.append({
         "file": name,
         "architecture": arch,
@@ -214,12 +250,28 @@ for name, arch in specs:
 
 manifest = {
     "builtAtUtc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+    "serverVersion": server_version,
+    "gitCommit": commit,
+    "dirty": False,
     "buildPipeline": "rust-cross-mingw",
     "artifacts": artifacts,
 }
-out = dist / "build-manifest.json"
+out = stage / "build-manifest.json"
 out.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 for a in artifacts:
     print(f"Built {a['file']} ({a['architecture']}): {a['bytes']} bytes, SHA-256 {a['sha256']}")
-print(f"Manifest written to {out}")
+
 PYEOF
+
+# Only replace known package outputs after the selected builds have passed verification.
+mkdir -p "$DIST_DIR"
+rm -f -- "$DIST_DIR"/{cua-mcp-x64.exe,cua-mcp-x86.exe,wsl-bridge.exe,build-manifest.json}
+shopt -s nullglob
+for old in "$DIST_DIR"/dropbear-win-{x64,x86}*.exe; do
+  if [[ ${old##*/} =~ ^dropbear-win-(x64|x86)(-[0-9]+\.[0-9]+\.[0-9]+\.git[0-9a-f]{8})?\.exe$ && ! -f "$STAGE/${old##*/}" ]]; then
+    rm -- "$old"
+  fi
+done
+mv -f -- "$STAGE"/*.exe "$DIST_DIR/"
+mv -f -- "$STAGE/build-manifest.json" "$BUILD_DIR/"
+echo "Manifest written to $BUILD_DIR/build-manifest.json"

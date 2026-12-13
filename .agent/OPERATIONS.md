@@ -19,10 +19,10 @@ All host unit tests (`cargo test --bins`), `vendor/wsl-bridge`, and `dropbear-wi
 # WSL: host unit tests only (reuses unified ~/.cache/dropbear-win/target)
 ./scripts/build-cross.sh --test-only
 
-# WSL: host unit tests + full release cross-build (wsl-bridge + x64 + x86 -> dist/)
+# WSL: host unit tests + full release cross-build (x64 and x86 only in dist/, WSL bridge embedded)
 ./scripts/build-cross.sh --test
 
-# Fast x64-only incremental build without rebuilding wsl-bridge
+# Fast x64-only incremental build reusing the cached WSL bridge when available
 ./scripts/build-cross.sh --architecture x64 --no-wsl-bridge
 ```
 
@@ -41,12 +41,12 @@ Both `192.168.30.144` and `192.168.30.110` run `DropbearWin` in `Supervisor + Wo
 "C:\Program Files\DropbearWin\dropbear-win-x64.exe" --hot-status
 ```
 
-- `--hot-upgrade` and `--install-autostart` atomically synchronize `C:\Program Files\DropbearWin\dropbear-win-x64.exe`, 6 zero-cost NTFS hardlink `.exe` shims (`runas-user.exe`, `bg.exe`, `qjs.exe`, `cua.exe`, `rdp.exe`, `screenshot.exe`), and 7 `.cmd` wrappers.
+- `--hot-upgrade` and `--install-autostart` atomically synchronize `C:\Program Files\DropbearWin\dropbear-win-x64.exe`, 7 NTFS hardlink `.exe` shims (`runas-user.exe`, `bg.exe`, `qjs.exe`, `cua.exe`, `cua-mcp.exe`, `rdp.exe`, `screenshot.exe`), and 8 `.cmd` wrappers.
 
 ## 4. Two-Tier E2E Verification Discipline
 
-1. **Tier-1 Zero-GUI Local Loopback E2E (`14` checks, safe on `192.168.30.144`)**:
+1. **Tier-1 Zero-GUI Local Loopback E2E (safe on `192.168.30.144`)**:
    - `python tests\e2e_native.py dist\dropbear-win-x64.exe` (ephemeral loopback port + sandboxed `DROPBEAR_RDP_STATE_DIR`, zero GUI actions).
 2. **Tier-2 Isolated-Session Live RDP + Desktop CUA + Overlay + CDP E2E (`14` checks, `192.168.30.110` ONLY)**:
-   - `set RDP_E2E_PASS=<secret> && node tests\e2e_cua_rdp_live.js --user yunchuan`
+   - Set `RDP_E2E_PASS` in the isolated environment, then run `node tests\live\e2e_cua_rdp_live.js --user <isolated_user>`.
    - Never execute GUI/mouse/keyboard/overlay/RDP-logon tests on `192.168.30.144`, never disturb `Session 2` (`zcode`) or `Session 5` (`agent`) on `110`, and always verify `0` residual sessions/daemons after teardown.

@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet('all', 'x64', 'x86')]
-    [string]$Architecture = 'x64',
+    [string]$Architecture = 'all',
     [switch]$Clean,
     [switch]$Test,
     [switch]$TestOnly,
@@ -44,14 +44,20 @@ if ($LASTEXITCODE -ne 0) {
 }
 if ($TestOnly) { return }
 
-$manifestPath = Join-Path $repoWin 'dist\build-manifest.json'
+$manifestPath = Join-Path $repoWin 'build\build-manifest.json'
 if (Test-Path -LiteralPath $manifestPath) {
     Write-Output "=== Release Manifest ($manifestPath) ==="
     Get-Content -LiteralPath $manifestPath
 }
 
 if ($Deploy) {
-    $srcExe = Join-Path $repoWin 'dist\dropbear-win-x64.exe'
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    $artifact = @($manifest.artifacts | Where-Object { $_.architecture -eq 'x64' })
+    if ($artifact.Count -ne 1) { throw 'Deploy requires an x64 build.' }
+    $srcExe = Join-Path (Join-Path $repoWin 'dist') $artifact[0].file
+    if ((Get-FileHash -LiteralPath $srcExe -Algorithm SHA256).Hash -ne $artifact[0].sha256) {
+        throw 'Release executable does not match its manifest.'
+    }
     $dstDir = 'C:\Program Files\DropbearWin'
     $dstExe = Join-Path $dstDir 'dropbear-win-x64.exe'
     if (-not (Test-Path -LiteralPath $srcExe)) {

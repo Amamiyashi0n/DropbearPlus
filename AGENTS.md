@@ -9,10 +9,11 @@ DropbearWin is a single-binary native Windows SSH2 / SFTP v3 / SCP server writte
 - **Rolling Hot-Upgrade**: Supervisor + Named-Pipe Worker (`--hot-upgrade <exe>`, `--hot-reload`, `--hot-status`).
 - **Built-ins & `wsl-bridge`**: `runas-user`, `bg`, `rdp`, `cua`, `screenshot`, `--desktop-launch`, `scp -z`, `dropbear-exec-v1` (DBX1/DBX2), and embedded `wsl-bridge`.
 
+> See [the repository map](docs/README.md) for source modules, tests and embedded assets.
 > Handover, operations, and CUA specs live in `.agent/` (`HANDOVER.md`, `OPERATIONS.md`, `CUA-PARITY.md`).
 
 ## Operating a Host
-1. **Discover**: `ssh HOST __dropbear_win_probe__` | `__dropbear_win_guide__` | `__dropbear_win_manifest__`
+1. **Discover** with `ssh -T HOST __dropbear_win_index__` or MCP `dropbear://index`. Read only the matching topic with `ssh -T HOST __dropbear_win_skill__ cua` or its resource URI. Check live identity with `__dropbear_win_probe__` and refresh cached topics using `__dropbear_win_manifest__`.
 2. **Tier 1 (`qjs`)**: `ssh HOST qjs -` or `dropbear_qjs` for file edits, JSON/TOML, HTTP, and exact-argv process control.
 3. **Tier 2 (`wsl-bridge`)**: `ssh HOST wsl-bash -lc "..."` or `dropbear_wsl` for `git`, `cargo`, and POSIX pipelines.
 
@@ -22,3 +23,5 @@ Always build and test via `scripts/build-cross.sh` (or `scripts/build-via-wsl.ps
 ./scripts/build-cross.sh --test-only   # Host unit tests only
 ./scripts/build-cross.sh --test        # Host unit tests + full x64/x86/wsl-bridge release build
 ```
+
+Commit the intended project changes before producing release executables. Check that Git is clean and use the manifest for the versioned filenames in dist/. Never include local credentials or runtime profiles in the commit.

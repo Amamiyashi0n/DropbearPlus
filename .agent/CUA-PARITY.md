@@ -1,6 +1,6 @@
 # DropbearWin — CUA Visual Overlay & Native Control Specification
 
-## 1. Visual Overlay Pixel-Exact Constants (`src/cua_overlay.rs`)
+## 1. Visual Overlay Pixel-Exact Constants (`src/cua/overlay.rs`)
 
 Reverse-engineered directly from `cua-amiya-helper.exe` `.rdata` (`0x14012c710..0x14012cc20`, `0x14013df90..0x14013e010`) and `.text`:
 

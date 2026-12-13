@@ -26,6 +26,19 @@
 
 SSH 用户名只是认证标签。本地 MCP 继承启动进程的 Windows 身份，SSH MCP 默认继承服务端 Windows 身份。先查 `dropbear_context` 的 `windows_user`、`access_token` 和 `session_id`；需要桌面用户时，显式选择 WTS 用户或会话。
 
+## 远程主题索引
+
+通过 SSH 读取目录，再按需获取一篇文档。用 `-T` 禁用伪终端，避免输出发生换行转换。
+
+```sh
+ssh -T HOST __dropbear_win_index__
+ssh -T HOST __dropbear_win_skill__ cua
+```
+
+通用 MCP 和 CUA 专用 MCP 都支持 `resources/list` 与 `resources/read`。先读 `dropbear://index`，按 `topics[].description` 或 `tools` 匹配任务，再读取对应的 `uri`。例如桌面操作用 `dropbear://skill/cua`。目录里的 `tools` 属于通用端点，专用端点的工具在 `cua_repl.tools` 中。仅支持工具的客户端可在通用端点调用 `dropbear_skill`，先传 `{"target":"index"}`，再传 `{"target":"cua"}`。省略参数返回主导航。
+
+按主机缓存静态文档。重连时比较清单中的 `index_sha256`，有变化时再比较各主题的 `sha256`，仅更新变化项并移除过期项。摘要按原始 UTF-8 字节计算，保留末尾换行。实时身份和会话需重新查询。旧版没有 `index_command` 时仍可读 `__dropbear_win_skill__`。本地使用 `--dropbear-win-index` 查看同一目录。
+
 ## 发现与工具
 
 `__dropbear_win_manifest__` 的 `storage` 为 `in-binary`，包括内嵌 Skill 和 MCP 描述的 SHA-256。`__dropbear_win_skill__` 与 `__dropbear_win_mcp__` 直接返回对应内容，不写入磁盘。MCP 的 `resources/list` 和 `resources/read` 可查阅 `dropbear://context`、`dropbear://guide`、`dropbear://manifest`、`dropbear://skill`、`dropbear://wsl-skill`。

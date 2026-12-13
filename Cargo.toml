@@ -1,7 +1,8 @@
 [package]
 name = "dropbear-win"
-version = "2026.99.6"
+version = "0.1.0"
 edition = "2021"
+default-run = "dropbear-win"
 description = "DropbearWin — Native Windows SSH2/SFTP/SCP server with embedded QuickJS-NG, wsl-bridge, cross-session CUA + cua_repl MCP, and in-binary Skills"
 
 [[bin]]
@@ -45,6 +46,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Memory",
     "Win32_Networking_WinHttp",
     "Win32_Networking_WinSock",
+    "Win32_NetworkManagement_IpHelper",
     "Win32_System_Console",
     "Win32_Graphics_Gdi",
     "Win32_UI_WindowsAndMessaging",

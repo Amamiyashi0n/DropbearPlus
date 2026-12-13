@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to create/update (e.g. v2026.94.8)'
+        description: 'Release tag to create/update (e.g. v0.1.0)'
         required: true
         type: string
 
@@ -31,10 +31,11 @@ jobs:
               export DEBIAN_FRONTEND=noninteractive
               apt-get update -qq
               apt-get install -y -qq --no-install-recommends \
-                build-essential python3 ca-certificates curl file \
+                build-essential python3 ca-certificates curl file git \
                 gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
                 gcc-mingw-w64-i686 binutils-mingw-w64-i686 \
                 clang libclang-dev
+              git config --global --add safe.directory /work
               curl -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh
               sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain stable --target x86_64-pc-windows-gnu
               export PATH="/root/.cargo/bin:${PATH}"
@@ -43,16 +44,22 @@ jobs:
               bash scripts/build-cross.sh --test --architecture all --jobs "$(nproc)"
             '
           ls -la dist/
-          cat dist/build-manifest.json
+          cat build/build-manifest.json
 
       - name: Generate Release Notes
         run: |
           python3 - <<'PYEOF'
           import json, pathlib
 
-          manifest = json.loads(pathlib.Path("dist/build-manifest.json").read_text(encoding="utf-8"))
+          manifest = json.loads(pathlib.Path("build/build-manifest.json").read_text(encoding="utf-8"))
+          version = manifest["serverVersion"].removeprefix("DropbearWin-")
+          expected = [f"dropbear-win-{arch}-{version}.exe" for arch in ("x64", "x86")]
+          if [item["file"] for item in manifest["artifacts"]] != expected or sorted(p.name for p in pathlib.Path("dist").iterdir()) != expected:
+              raise SystemExit("Expected exactly the x64 and x86 DropbearWin executables")
           lines = [
               "## DropbearWin -- Native Windows Rust SSH2/SFTP/SCP Server",
+              "",
+              f"Build `{manifest['serverVersion']}` · Git `{manifest['gitCommit']}`",
               "",
               "### Highlights",
               "- **Rust Single-Binary Core (`russh` + `tokio` + `windows-sys`)**: Native Windows x64/x86 SSH2 / SFTP v3 / SCP server with 3-tier user Temp dir and smart long-command interpreter unwrapping.",
@@ -60,7 +67,8 @@ jobs:
               "- **Compressed Staged SCP (`scp -z` / `-C`)**: Compresses to staged disk `.gz` before transfer and atomically decompresses uploads for low-bandwidth links.",
               "- **Cross-Session WTS Screenshot**: Built-in `screenshot` / `--session-screenshot` / MCP `dropbear_session_screenshot` capturing lossless PNGs of logged-on Windows sessions.",
               "- **Embedded QuickJS-NG (`qjs`) + Stdio MCP + In-Binary Skills**: Zero-`cmd.exe` scripting (`fs`/`base64`/`net`/`http`), native Rust stdio MCP (`--mcp`), and zero-extraction in-binary Skills.",
-              "- **Zero-Dependency Rust-Mux `wsl-bridge.exe`**: Companion WSL1/WSL2 bridge with embedded static `x86_64-unknown-linux-musl` Linux broker.",
+              "- **Embedded CUA MCP** — Run the selected DropbearWin executable with `--cua-mcp` for stdio.",
+              "- **Embedded WSL bridge** — Each download contains the x64 WSL bridge and its static Linux broker.",
               "",
               "### Artifacts & SHA-256",
               "| File | Arch | Size (bytes) | Min NT | SHA-256 |",
@@ -74,16 +82,26 @@ jobs:
 
       - name: Publish GitHub Release
         env:
+          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG_NAME="${{ github.event.inputs.tag || github.ref_name }}"
+          assets=(dist/dropbear-win-x64-*.exe dist/dropbear-win-x86-*.exe)
           PRERELEASE_FLAG=""
           if [[ "$TAG_NAME" =~ -(next|rc|alpha|beta) ]]; then
             PRERELEASE_FLAG="--prerelease"
           fi
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" dist/dropbear-win-x64.exe dist/dropbear-win-x86.exe dist/wsl-bridge.exe dist/build-manifest.json --clobber
+            gh release upload "$TAG_NAME" "${assets[@]}" --clobber
+            # Remove only retired assets on re-publishing the same tag.
+            previous="$(gh release view "$TAG_NAME" --json assets --jq '.assets[].name')"
+            while IFS= read -r name; do
+              case "$name" in
+                "${assets[0]##*/}"|"${assets[1]##*/}") continue ;;
+                dropbear-win-x64.exe|dropbear-win-x86.exe|dropbear-win-x64-*.git????????.exe|dropbear-win-x86-*.git????????.exe|cua-mcp-x64.exe|cua-mcp-x86.exe|wsl-bridge.exe|build-manifest.json)
+                  gh release delete-asset "$TAG_NAME" "$name" --yes ;;
+              esac
+            done <<< "$previous"
             gh release edit "$TAG_NAME" --title "DropbearWin ${TAG_NAME}" --notes-file release-notes.md
           else
-            gh release create "$TAG_NAME" dist/dropbear-win-x64.exe dist/dropbear-win-x86.exe dist/wsl-bridge.exe dist/build-manifest.json --title "DropbearWin ${TAG_NAME}" --notes-file release-notes.md $PRERELEASE_FLAG
+            gh release create "$TAG_NAME" "${assets[@]}" --title "DropbearWin ${TAG_NAME}" --notes-file release-notes.md $PRERELEASE_FLAG
           fi

@@ -1,26 +1,7 @@
-mod account;
-mod agent;
-mod cua;
-mod cua_ax;
-mod cua_cdp;
-mod cua_overlay;
-mod dbx;
-mod exec;
-mod hot_upgrade;
-mod mcp;
-mod qjs;
-mod qjs_io;
-mod qjs_net;
-mod rdp;
-mod scp;
-mod screenshot;
-mod server;
-mod service;
-mod sftp;
-mod sysinfo;
-mod win_runas;
-mod wsl;
-
+use dropbear_win::{
+    account, agent, cua, cua_overlay, exec, hot_upgrade, mcp, qjs, qjs_io, rdp, screenshot, server,
+    service, win_runas, wsl,
+};
 use account::AccountStore;
 use std::env;
 use std::path::PathBuf;
@@ -37,7 +18,8 @@ Options:\n\
   --setup                        Interactive first-run SSH account & password setup\n\
   --set-account <user> <pass>    Create/update PBKDF2-SHA256 account file and exit\n\
   --service [name]               Run as Windows SCM service (default name: DropbearWin)\n\
-  --install-autostart            Install to Program Files, migrate data, and register AUTO_START service\n\
+  --check-port22                 Inspect TCP 22 ownership without installing or changing services\n\
+  --install-autostart            Install from portable data. Reinstall replaces the managed SSH identity\n\
   --uninstall [--purge-data]     Stop and remove Windows SCM service (optionally purge data)\n\
   --hot-upgrade <exe>            Graceful zero-downtime rolling upgrade of running service\n\
   --no-sync-installed            With --hot-upgrade, switch worker without overwriting installed EXE\n\
@@ -62,6 +44,7 @@ Options:\n\
   --cleanup-codex-config         Idempotently unwrap recursive cua-amiya-helper notify bloat in .codex/config.toml\n\
   --dropbear-win-probe           Print Agent probe JSON and exit\n\
   --dropbear-win-guide           Print Agent guide Markdown and exit\n\
+  --dropbear-win-index           Print remote documentation index and exit\n\
   --dropbear-win-skill           Print embedded SKILL.md and exit\n\
   --dropbear-win-manifest        Print Agent manifest JSON and exit\n\
   --dropbear-win-mcp             Print embedded mcp.json and exit\n\
@@ -78,7 +61,7 @@ fn invoked_shim_stem() -> Option<String> {
     let lower = base.to_ascii_lowercase();
     let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
     match stem {
-        "runas-user" | "bg" | "qjs" | "cua" | "rdp" | "cua-repl" | "screenshot" | "session-screenshot" => {
+        "runas-user" | "bg" | "qjs" | "cua" | "rdp" | "cua-mcp" | "cua-repl" | "screenshot" | "session-screenshot" => {
             Some(stem.to_string())
         }
         _ => None,
@@ -94,7 +77,7 @@ fn main() {
             "qjs" => qjs::run_qjs_cli(&args),
             "cua" => cua::run_cua_cli(&args),
             "rdp" => rdp::run_rdp_cli(&args),
-            "cua-repl" => mcp::run_cua_mcp_cli(&args),
+            "cua-mcp" | "cua-repl" => dropbear_win::cua_entry::run(&args),
             "screenshot" | "session-screenshot" => screenshot::run_screenshot_cli(&args),
             _ => 2,
         };
@@ -107,6 +90,7 @@ fn main() {
     let mut do_setup = false;
     let mut run_as_service = false;
     let mut do_install = false;
+    let mut check_port22 = false;
     let mut elevated_relaunch = false;
     let mut do_uninstall = false;
     let mut purge_data = false;
@@ -126,6 +110,7 @@ fn main() {
                 print_help();
                 return;
             }
+            "--check-port22" => check_port22 = true,
             "-V" | "--version" => {
                 println!("{}", agent::SERVER_VERSION);
                 return;
@@ -282,6 +267,10 @@ fn main() {
                 );
                 return;
             }
+            "--dropbear-win-index" => {
+                print!("{}", agent::skill_index::index());
+                return;
+            }
             "--dropbear-win-skill" => {
                 print!("{}", agent::EMBEDDED_SKILL_MD);
                 return;
@@ -401,6 +390,17 @@ fn main() {
             }
         }
         i += 1;
+    }
+
+    if check_port22 {
+        #[cfg(windows)]
+        if let Err(error) = service::check_port22(&bind_addr, &service_name) {
+            eprintln!("{error}");
+            process::exit(1);
+        }
+        #[cfg(not(windows))]
+        eprintln!("TCP 22 service inspection requires Windows.");
+        return;
     }
 
     if let Some(exe_path) = hot_upgrade_exe {
@@ -588,7 +588,8 @@ fn main() {
         }
         Ok(false) => {}
         Err(e) => {
-            eprintln!("autostart registration skipped: {}", e);
+            eprintln!("Installation stopped: {}", e);
+            process::exit(1);
         }
     }
 

@@ -7,9 +7,11 @@ DropbearWin serves both MCP endpoints directly from the Windows executable. No s
 | `dropbear-win` | `dropbear-win-x64.exe --mcp` | `ssh -T user@host __dropbear_win_mcp_serve__` |
 | `cua_repl` | `dropbear-win-x64.exe --cua-mcp [--user <name>\|--session <id>]` | `ssh -T user@host "__dropbear_win_cua_mcp_serve__ --user <name>"` |
 
-Use OpenSSH host-key verification and normal SSH credentials. Keep stdin and stdout connected to the MCP client and do not allocate a PTY. See [the deployment guide](../../../docs/agent-mcp.md) for a client configuration example.
+Use OpenSSH host-key verification and normal SSH credentials. Keep stdin and stdout connected to the MCP client and do not allocate a PTY.
 
-The manifest reports `storage: "in-binary"` and SHA-256 values. Read it using `__dropbear_win_manifest__` or `dropbear://manifest`. Discover tools with `tools/list` and read documentation with `resources/read` (`dropbear://skill`, `dropbear://wsl-skill`, and `dropbear://guide`).
+Both endpoints expose `dropbear://index`. Read a topic with `resources/read` and `{"uri":"dropbear://skill/cua"}`. On the general server, clients with only tool support can call `dropbear_skill` with `{"target":"index"}` then `{"target":"cua"}`.
+
+The general manifest reports `storage: "in-binary"` and SHA-256 values. Read it using `__dropbear_win_manifest__` or `dropbear://manifest`. Discover tools with `tools/list` and read documentation with `resources/read` (`dropbear://skill`, `dropbear://wsl-skill`, and `dropbear://guide`).
 
 ## Execution
 

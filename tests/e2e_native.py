@@ -1,6 +1,7 @@
 """Windows loopback E2E for the Rust executable. Requires Python and paramiko."""
 
 import base64
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -66,6 +67,41 @@ def ssh_ok(client, **kwargs):
     status, stdout, stderr = ssh_call(client, **kwargs)
     assert (status, stderr) == (0, b""), (status, stdout, stderr)
     return stdout
+
+
+def check_remote_index(ssh, exe):
+    raw = ssh_ok(ssh, command="__dropbear_win_index__")
+    manifest = json.loads(ssh_ok(ssh, command="__dropbear_win_manifest__"))
+    assert hashlib.sha256(raw).hexdigest() == manifest["index_sha256"]
+    assert raw == subprocess.check_output([exe, "--dropbear-win-index"], timeout=TIMEOUT)
+    topics = json.loads(raw)["topics"]
+    documents = {"dropbear://index": raw}
+    for topic in topics:
+        body = ssh_ok(ssh, command="__dropbear_win_skill__ " + topic["id"])
+        assert len(body) == topic["bytes"]
+        assert hashlib.sha256(body).hexdigest() == topic["sha256"]
+        documents[topic["uri"]] = body
+    assert ssh_ok(ssh, command="__dropbear_win_skill__") == documents["dropbear://skill"]
+    assert ssh_call(ssh, command="__dropbear_win_skill__ ../host")[0] != 0
+    descriptor = json.loads(ssh_ok(ssh, command="__dropbear_win_mcp__"))
+    for endpoint, key in [("ssh_stdio_command", "resources"), ("cua_ssh_stdio_command", "cua_repl_resources")]:
+        calls = [("initialize", {}), ("resources/list", {})]
+        calls.extend(("resources/read", {"uri": uri}) for uri in documents)
+        if key == "resources":
+            calls.extend(tool_call("dropbear_skill", target=t) for t in ("index", "cua"))
+        wire = b"".join(json.dumps({"jsonrpc": "2.0", "id": i, "method": name, "params": params}).encode() + b"\n"
+                        for i, (name, params) in enumerate(calls, 1))
+        output = ssh_ok(ssh, command=descriptor[endpoint], stdin=wire)
+        results = [json.loads(line)["result"] for line in output.splitlines()]
+        assert len(results) == len(calls)
+        assert "resources" in results[0]["capabilities"]
+        assert [r["uri"] for r in results[1]["resources"]] == descriptor[key]
+        for uri, result in zip(documents, results[2:]):
+            item = result["contents"][0]
+            assert item["uri"] == uri and item["text"].encode() == documents[uri]
+        if key == "resources":
+            assert tool_text(results[-2]).encode() == raw
+            assert tool_text(results[-1]).encode() == documents["dropbear://skill/cua"]
 
 
 def check_ssh(client, version, port):
@@ -522,6 +558,26 @@ def check_json_stdin_large_payload_shims_and_templates(exe, version, root):
     assert ping_r == {} and tpl_r == {"resourceTemplates": []}, (ping_r, tpl_r)
 
 
+def check_port22_conflict(exe):
+    """Exercise the read-only installer check without stopping an existing SSH server."""
+    if not socket.has_ipv6:
+        return
+    with socket.socket(socket.AF_INET6) as listener:
+        listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        try:
+            listener.bind(("::1", 22))
+        except OSError as exc:
+            if exc.winerror in (10013, 10048, 10049):
+                return  # Occupied, reserved, or IPv6 unavailable.
+            raise
+        listener.listen()
+        result = subprocess.run([exe, "--check-port22", "--bind", "[::1]"],
+                                capture_output=True, timeout=TIMEOUT)
+        assert result.returncode == 1 and str(os.getpid()).encode() in result.stderr, result
+        assert listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
+
+
 def main(artifact):
     if os.name != "nt":
         raise SystemExit("Run this test with Windows Python.")
@@ -530,8 +586,18 @@ def main(artifact):
         exe = shutil.copyfile(artifact.resolve(strict=True), root / "dropbear-win-x64.exe")
         data, work = root / "data", root / "space 雪"
         work.mkdir()
-        version = json.loads(subprocess.check_output([exe, "--dropbear-win-manifest"],
-                                                    timeout=TIMEOUT))["server_version"]
+        manifest = json.loads(subprocess.check_output(
+            [exe, "--dropbear-win-manifest"], timeout=TIMEOUT))
+        check_port22_conflict(exe)
+        version = manifest["server_version"]
+        commit = manifest["git_commit"]
+        metadata = version.split(".git", 1)[1]
+        if commit == "unknown":
+            assert metadata == "unknown"
+        else:
+            assert len(commit) in (40, 64) and int(commit, 16) >= 0
+            assert metadata.removesuffix(".dirty") == commit[:8]
+        assert subprocess.check_output([exe, "--version"], timeout=TIMEOUT).decode().strip() == version
         username = "dbw_e2e_" + secrets.token_hex(6)
         password = secrets.token_urlsafe(18)
         subprocess.run([exe, "--data-dir", data, "--set-account", username, password],
@@ -563,6 +629,7 @@ def main(artifact):
                 with paramiko.SSHClient() as ssh:
                     connect(ssh, port, username, password, key)
                     checks = [
+                        ("SSH and MCP remote topic index", lambda: check_remote_index(ssh, exe)),
                         ("SSH2 authentication and short exec", lambda: check_ssh(ssh, version, port)),
                         ("qjs CLI, SSH exec and QJS1 runtime contracts", lambda: check_qjs(ssh, work, exe)),
                         ("Leading cd and ordered redirects", lambda: check_cd_redirections(ssh, work)),

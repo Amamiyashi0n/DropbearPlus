@@ -1,73 +1,36 @@
 ---
 name: dropbear-win
-description: Operate DropbearWin Windows SSH hosts with Tier-1 QuickJS-NG (dropbear_qjs) for ES modules with top-level await, CommonJS, streaming and atomic file I/O, exact-argv processes, and Web APIs such as async fetch and crypto. Discover host identity, run Linux tooling via wsl-bridge, transfer files via SCP/SFTP, switch users with runas-user, or use native CUA and cua_repl for desktop and browser sessions.
+description: Use when connecting to a DropbearWin Windows host over SSH or MCP to inspect host context, run QuickJS or WSL, transfer files, or operate a desktop via embedded CUA.
 ---
 
 # DropbearWin
 
-Never hardcode credentials; use connection env or secret store.
+## Remote discovery
 
-## 1. Discovery (check on connect)
-- Banner & SSH ident advertise discovery endpoints; reload Skill/MCP only when SHA-256 changes.
-- SSH commands: `__dropbear_win_probe__`, `__dropbear_win_manifest__`, `__dropbear_win_guide__`, `__dropbear_win_skill__`, `__dropbear_win_mcp__`.
-- MCP is served from the Rust executable over stdio; no exported launcher or interpreter is required.
-- MCP servers:
-  - General DropbearWin MCP: `dropbear-win-x64.exe --mcp` or `ssh user@host __dropbear_win_mcp_serve__` (includes `dropbear_qjs`, `dropbear_cua_repl`, `dropbear_rdp`, `dropbear_cua`, `dropbear_session_screenshot`, `dropbear_runas_user`, `dropbear_wsl`, etc.).
-  - Persistent CUA REPL MCP (`--cua-mcp [--session <id>] [--user <name>]` or `ssh user@host "__dropbear_win_cua_mcp_serve__ [--session <id>] [--user <name>]"`): exposes `js`, `js_reset`, `js_add_node_module_dir`, and `turn_ended` with multimodal `{ type: "text" }` + `{ type: "image" }` blocks and zero unrequested banner output.
-- **Identity rule**: SSH username is an auth label; ordinary exec inherits the server Windows token (`LocalSystem` / Session 0 when running as a service). Always read live `windows_user`, `access_token`, `session_id`, `shell`, `sftp_default_dir`, `tools`, `wsl_bridge`.
+Start with `ssh -T HOST __dropbear_win_index__` or read `dropbear://index` via MCP.
+Pick one topic by its description or tool name. Read its URI via `resources/read`,
+call `dropbear_skill` with `{"target":"cua"}` on the general server, or run
+`ssh -T HOST __dropbear_win_skill__ cua`. Substitute the selected topic ID.
+On older hosts use `__dropbear_win_manifest__` and `__dropbear_win_skill__`.
 
-## 2. Built-in Read-Only Queries
-Run standalone via SSH exec: `uname [-a|-n|-r|-v|-m|-o]`, `sysinfo`, `cpuinfo`, `meminfo`, `diskinfo`, `toolsinfo`.
-Server refreshes merged `HKLM`+`HKCU` `PATH` on every connection and exposes discovered paths in `probe.tools`.
+Check live `dropbear_context` or `__dropbear_win_probe__` before acting.
+The SSH login label can differ from the Windows token. Verify user, session,
+shell and working directory. Keep credentials out of commands and logs.
+Cache documentation by host and SHA-256. Refresh live context on reconnect.
 
-## 3. Three-Tier Execution Stack (`[TIER 1] qjs` > `[TIER 2] wsl-bridge` > `[TIER 3] Windows Shell`)
-1. **[TIER 1 — PRIMARY] Built-in `qjs` (`dropbear_qjs` / `qjs -` stdin / `-e|-p|<file>`)**:
-   - First-choice citizen for ALL file read/write & ACL-preserving atomic patching, JSON/TOML/text edits, SHA-256/Base64, TCP/UDP/HTTP, and exact-argv user/session subprocess orchestration — zero `cmd.exe`, zero quote mangling, zero temp files, no 8 KB limit.
-   - **`fs` methods & Node-compatible aliases**: `read`/`readFile(p)`, `write`/`writeFile(p, s|Uint8Array)`, `writeAtomic(p, s|Uint8Array)` (uses `ReplaceFileW` on Windows to preserve the target file's NTFS DACL), `append`/`appendFile(p, s)`, `readBytes(p)`, `writeBytes(p, b)`, `readJson(p)`, `writeJson(p, v, indent?)`, `exists(p)`, `stat(p)`, `ls`/`readdir(p?)`, `mkdir(p)`, `rm`/`remove`/`unlink(p)`, `copy(s, d)`, `rename(s, d)`.
-   - **`proc` native user-session process orchestration**: `proc.exec(file, args?, { cwd, env, stdin, user, session, active, elevated, inSession, timeoutMs, stdoutPath, stderrPath })`, `proc.spawn(file, args?, opts?)` (detached `bg: true`), `proc.sessions()`, `proc.pid` (host process ID), and `proc.kill(pid, signal?)`. Use `proc.exec` or `proc.spawn` for exact-argv calls without `cmd.exe`.
-   - **Modules and runtime**: `.mjs` or `-m` supports ESM, dynamic imports and top-level await. `--script` forces classic mode. `require` supports relative CommonJS/JSON, `node_modules`, `path` / `node:path`, and built-ins including `qjs:std`, `qjs:os`, and `qjs:bjson`. `--std` exposes those three globals, `-I FILE` preloads a script (repeatable), and `-i` starts a line REPL. A bare terminal starts a REPL automatically, while piped stdin remains script input. Heap defaults to 256 MiB and `--memory-limit` / `--stack-size` accept bytes or K/M/G.
-   - **`dropbear_qjs` MCP input**: Supply `code`, `expr`, or `file`, with optional `cwd`, `args`, and `stdin`. `module` selects ES module or classic mode, `script: true` forces classic mode, `std: true` enables the stdlib globals, and `include` lists files to run first. `env` is a string-to-string map. `memory_limit` and `stack_size` accept integer bytes or K/M/G strings. See [MCP reference](references/mcp.md).
-   - **Streaming and Web APIs**: Use `fs.open/read/write/seek/fstat/fsync/close` for large files and `fs.lstat/realpath/symlink/readlink/chmod/walk/glob` for file traversal. Binary file data crosses the host boundary as raw bytes. `env.set/unset/chdir` update the current runtime and later subprocesses. `setTimeout/setInterval`, `sleep`, UTF-8 `TextEncoder/TextDecoder`, `URL/URLSearchParams`, async WinHTTP `fetch`, `Headers/Response` and `crypto` are available in standalone scripts.
-   - **Other globals**: `print`, `console.{log,info,warn,error}`, `exit(code)`, `setTimeout`, `clearTimeout`, `ARGS`, `STDIN`, `base64.{encode,decode,decodeText}`, `env.{get,set,unset,all,cwd,chdir,temp}`, `hash.{sha256,sha256File,hmacSha256}`, `net.{resolve,tcpPing,tcpRequest,udpSend}`, `http.{request,get,post,put,delete}`, `sky`, `cua`, `nodeRepl`.
-2. **[TIER 2 — SECONDARY] `wsl-bridge` (`dropbear_wsl` / `wsl-bash -c "..."` / `wsl-bridge exec -- ...`)**:
-   - Second-choice channel when full Linux/POSIX toolchains (`git`, `cargo`/`gcc`, `sshpass`, POSIX pipelines, or Linux daemons) are needed.
-3. **[TIER 3 — FALLBACK ONLY] Windows Shell (`dropbear_exec` / `cmd.exe` / `powershell.exe`)**:
-   - Last-resort fallback strictly for Windows-proprietary COM/WMI/SCM tools not covered by Tier 1 or Tier 2.
-- **Upstream SSH non-PTY compatibility**: Non-PTY `exec` natively unwraps leading `cd [--|/d] '<path>' && <rest>` (supporting `C:\...`, `\\?\C:\...`, and `/mnt/c/...`) into process `current_dir`, forwards SSH channel stdin for `rdp ... --password-stdin`, and strips/honors trailing `2>&1`, `2>nul`, and `2>/dev/null` on built-ins (`rdp`, `cua`, `screenshot`, `runas-user`, `bg`).
-- **Disk CLI Shims & Optional Default User Token Policy**: `C:\Program Files\DropbearWin` (on `PATH`) provides zero-overhead NTFS hardlink `.exe` shims (`runas-user.exe`, `bg.exe`, `qjs.exe`, `cua.exe`, `rdp.exe`, `screenshot.exe`) plus `.cmd` wrappers and `--runas-user` / `--bg` flags so child `CreateProcess` calls resolve natively without `cmd.exe`. Optional `--default-user-session <system|match-ssh-user|auto|active|user>` (`DROPBEAR_DEFAULT_USER_SESSION` / `exec_policy.conf`) binds default `exec` to the logged-on desktop user token while `--system <cmd>` explicitly uses the server token (normally `LocalSystem` for SCM).
-- **Auto-staging (>7.5 KB)**: Commands >7.5 KB without top-level `& | > <` are automatically unwrapped and staged to temp scripts (`.ps1`, `.py`, `.js`/`.mjs`, `.sh`, or `.cmd`).
-- **Structured exec (`dropbear-exec-v1`, DBX1/DBX2)**: Zero shell escaping, exact argv/cwd/UTF-8 env, lossless binary stdin/stdout.
+## Choose a topic
 
-## 4. File Transfer (Compressed SCP `-z` Recommended for Low Bandwidth, SFTP v3 & Legacy SCP)
-- **RECOMMENDED (Low Bandwidth): Compressed SCP (`scp -z` / `-C`, compress-to-disk before transfer)** — always prefer compressed SCP over raw SFTP/SCP when link bandwidth is limited:
-  - **Download (`scp -z -f <path>`, `-zr` for dirs)**: Server gzip-compresses each file to a staged temp `.gz` on disk first, streams exact compressed bytes (`<name>.gz`), and auto-cleans the stage file.
-  - **Upload (`scp -z -t <dest>`, `-zd` for dirs)**: Client sends gzip-compressed payload; server stages `.gz` to disk, validates `1f 8b` magic, atomically decompresses to `<dest>` (stripping `.gz` in dir mode), and removes the temp stage file.
-  - **Standard OpenSSH client**: Pass `-O -C` (`scp -O -C ...`) to enable SSH transport-layer zlib compression.
-- Native SFTP v3 (`sftp`) and Legacy SCP (`scp -O`, `-r`) built in. Use `/` paths (`C:/...` or `/C:/...`) from POSIX clients.
-- **Default transfer dir** (`probe.sftp_default_dir`): 3-tier priority -> (1) active/logged-on user `AppData\Local\Temp`, (2) built-in Administrator (`RID -500`) `AppData\Local\Temp`, (3) ephemeral `<exe_dir>\temp` (wiped on startup/shutdown). Never defaults to `C:\Windows\TEMP`.
+| Topic | Task | General MCP tools |
+| --- | --- | --- |
+| [host](references/host.md) | Identity and available tools | `dropbear_context`, `dropbear_sysinfo` |
+| [mcp](references/mcp.md) | Connect and inspect schemas | `dropbear_manifest`, `dropbear_skill` |
+| [qjs](references/qjs.md) | Files, HTTP and exact argv | Prefer `dropbear_qjs`, use `dropbear_exec` for Windows shell features |
+| wsl | Linux git, cargo and pipelines | Check `wsl-bridge status`, read `dropbear://wsl-skill`, use `dropbear_wsl` |
+| [transfer](references/transfer.md) | SCP and SFTP | Check `sftp_default_dir` |
+| [sessions](references/sessions.md) | WTS users and background tasks | `dropbear_runas_user`, `dropbear_bg_start` |
+| [cua](references/cua.md) | Desktop, RDP, browser and screenshots | `dropbear_cua`, `dropbear_cua_repl`, `dropbear_rdp`, `dropbear_session_screenshot` |
 
-## 5. Silent User Switching (`runas-user` / `dropbear_runas_user`)
-Use when a task needs a user's `USERPROFILE`, `HKCU`, Git/SSH keys, or Credential Manager:
-- `runas-user --list` — JSON list of logged-on WTS sessions (`session_id`, `domain`, `username`, `state`)
-- `runas-user [--admin|--elevated] [--in-session] [--detach] [--log <f>] --active <cmd>`
-- `runas-user [--admin|--elevated] [--in-session] [--detach] [--log <f>] <user> <cmd>`
-- `runas-user [--admin|--elevated] [--detach] [--log <f>] --session <id> <cmd>`
-- `runas-user [--admin|--elevated] [--detach] [--log <f>] -p <pwd> <user> <cmd>` (force-logon non-logged-in user)
-
-## 6. Detached Background (`bg` / `dropbear_bg_start`)
-- `bg [--log <file>] [--active|--user <u|id>|--admin|--in-session] <cmd>` — uses `CREATE_BREAKAWAY_FROM_JOB`, survives SSH disconnect, returns `{"detached":true,"pid":...}`.
-
-## 7. Desktop & Browser CUA, Overlay & Session Screenshot (`--cua-mcp` / `cua` / `screenshot`)
-- **Built-in `@oai/sky` + `@oai/cua`** (`--cua-mcp`, MCP `dropbear_cua_repl`, `qjs` globals `sky`, `cua`, `nodeRepl`, CLI `cua`):
-  - Single-EXE Win32 / UIAutomation / CDP engine with silent Session-0 -> target WTS desktop elevation (`--elevated` `TokenLinkedToken`). Bind `[mcp_servers.node_repl]` directly to `dropbear-win-x64.exe --cua-mcp`.
-  - **Cross-Session Targeting & Cold-Boot RDP Self-Healing**: `await cua.sessions()`, `cua.target()`, `cua.setTarget(sessionId | username | null)`, and `await cua.ensureSession(opts?)` (CLI `rdp ensure|status|suppress|resume|disconnect|save-profile|get-profile|clear-profile`, shim `rdp.cmd`, MCP `dropbear_rdp`). Once sealed once via `rdp save-profile --user <u> --password-stdin [--size WxH]` (DPAPI `CryptProtectData` machine-bound `C:\ProgramData\DropbearWin\rdp\profile.dpapi`), standard `@oai/sky`, `cua`, and `screenshot` calls automatically materialize a live interactive WTS desktop over `127.0.0.1` loopback RDP on zero-session cold boots without exposing plaintext passwords in prompts or `config.toml`, keeping `WinSta0\Default` active via `--rdp-session-daemon` and auto-suppressing display updates on `turn_ended`.
-  - **Windows Desktop (`cua` & `sky`)**: `cua.launchApp(app)` / `sky.launch_app({ app })` (paths, KnownFolder GUIDs, `shell:AppsFolder\` UWP AUMIDs), `cua.listWindows()`, `cua.getApp(name | { windowId })`, `app.{focus,maximize,minimize,restore,close}()`, `app.getAXState({ emit? })`, `app.getScreenshot({ emit?, format?, quality?, maxWidth? })` (compact Baseline JPEG `quality=78` by default; `format: "png"` optional; `{ emit: false }` suppresses MCP image emission), `app.getAXStateAndScreenshot(opts)`, `app.click(idx | [x, y], { mouseButton?, clickCount?, key?, durationMs?, screenshotId? })`, `app.drag([x0, y0], [x1, y1], { screenshotId? })`, `app.scroll(idx | [x, y], dir, pixelsOrOpts?)`, `app.paste(text, { format?: "text"|"md"|"html" })`, `app.pressKey(combo, { durationMs? })`, `app.typeText(text, idx?)`, `app.setValue(idx, value)`, `app.performSecondaryAction(idx, action)`, `cua.help()`.
-  - **CDP Browser**: `cua.listBrowsers()`, `cua.getBrowser({ id?, url? })`, `cua.listTabs({ browser? })`, `cua.createBrowserTab(browserId, url?)`, `cua.getTab(tabId | { url } | { mention }, { browser?, emit? })`.
-  - **Visual Overlay (`--cua-overlay-daemon`)**: Top status pill (`"Cua is using your computer · Esc to cancel"`), AI dart cursor, and breathing edge fades; auto-hidden during screenshots, physical `Esc` cancels, `turn_ended` fades out.
-- **Session Screenshot (`screenshot` / `dropbear_session_screenshot`)**: `screenshot [--active|--session <id>|--user <u>] [--out <path>] [--primary|--region x,y,w,h] [--max-width <px>] [--format <png|jpeg>] [--quality <1-100>] [--include-overlay] [--base64]` (`return_image: true` emits a native MCP image block).
-- Persistent GUI launch: `--desktop-launch [--session <id>] [--expect-user <u>] <prog> [args...]`.
-
-## 8. Embedded `wsl-bridge` (WSL1/WSL2 Rust-Mux)
-When `probe.wsl_bridge == true`, `DropbearWin` embeds and auto-supervises `wsl-bridge.exe` (zero Python/Perl, ~1-27ms):
-- `wsl-bridge status` (live distro/user/tools/mounts JSON) | `wsl-bridge skill` (Linux/WSL guide)
-- `wsl-bridge exec -- <cmd> [args...]` | `wsl-bash -c "<script>"` | `wsl-bridge path -w|-u <p>`
+Use `ssh -T HOST __dropbear_win_mcp_serve__` for general MCP.
+For a persistent desktop REPL use `ssh -T HOST __dropbear_win_cua_mcp_serve__`.
+Its tools are `js`, `js_reset`, `js_add_node_module_dir` and `turn_ended`.
+Read `tools/list` on the connected endpoint for supported arguments.

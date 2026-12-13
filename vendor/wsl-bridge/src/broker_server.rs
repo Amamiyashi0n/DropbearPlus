@@ -57,7 +57,7 @@ const M_READY: u8 = 0x18;
 const FLAG_SUDO: u8 = 0x01;
 const FLAG_BG_START: u8 = 0x02;
 
-const EMBEDDED_BROKER_LINUX: &[u8] = include_bytes!("broker-linux.bin");
+const EMBEDDED_BROKER_LINUX: &[u8] = include_bytes!(env!("BROKER_IMAGE"));
 
 struct MuxConn {
     writer: Mutex<ChildStdin>,

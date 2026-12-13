@@ -1,8 +1,22 @@
 # DropbearWin
 
+版本从 `0.1.0` 开始，`--version`、SSH 和 MCP 共用 `DropbearWin-0.1.0.git<提交号前8位>`。正式构建前先执行 `git commit`。构建脚本检查工作区和暂存区，发现未提交的修改或新文件就停止。单独运行 `--test-only` 仍可测试开发中的修改。完整提交号见 `build/build-manifest.json` 的 `gitCommit` 和远端清单的 `git_commit`。
+
 `DropbearWin` 是使用 **Rust**（`russh` + `tokio` + `windows-sys`）构建的原生 Windows 单二进制 SSH2 / SFTP v3 / SCP 服务端，内置 QuickJS-NG（`qjs`）、跨会话原生桌面与 CDP 浏览器自动化引擎（`cua` / `@oai/sky` / `@oai/cua` / `--cua-mcp`）、`127.0.0.1` 无头回环 RDP 登录保活与机器级 DPAPI 零会话冷启动自愈（`rdp`）、原生 stdio MCP（`--mcp`）、滚动零停机热升级（`--hot-upgrade`）及零依赖 Rust-mux `wsl-bridge`（WSL1/WSL2）。
 
 ---
+
+[目录树](docs/README.md) · [远程 MCP](docs/agent-mcp.md) · [Rust CUA](docs/cua-rust.md) · [Windows 服务](docs/windows-service.md)
+
+## 内嵌 Rust CUA
+
+主程序通过 `--cua-mcp` 提供 stdio 服务。执行 `--install-autostart` 会同步建立 `cua-mcp.exe` 硬链接，更新和卸载由同一个安装流程管理。详见[安装与旧版清理范围](docs/windows-service.md)。
+
+默认发布包只有 `dropbear-win-x64-0.1.0.git<提交号前8位>.exe` 和 `dropbear-win-x86-0.1.0.git<提交号前8位>.exe`。安装后服务仍使用固定文件名，下面的便携命令请替换成实际下载的文件名。按系统架构选一个即可，CUA、QuickJS、MCP、Skill 与 WSL 桥接程序均已内嵌。CUA 无需 Node.js 或外部 Helper。
+
+```powershell
+& (Get-Item .\dist\dropbear-win-x64-*.exe).FullName --cua-mcp
+```
 
 ## 内置 qjs 运行时
 
@@ -33,10 +47,10 @@
   - **结构化执行子系统**：内置 `dropbear-exec-v1`（支持 DBX1 与 Base64 编码的 DBX2，传递精确 argv、工作目录、环境和原始二进制 `stdin`）。
 - **内嵌 Agent 自发现与 Skill**：
   - 编译期内嵌 Skill 与 MCP 描述。发现端点直接返回内容及 SHA-256，不释放到磁盘。MCP 客户端连接方式见 [原生 MCP](docs/agent-mcp.md)。
-  - SSH 登录横幅列出运行版本、可用工具和发现命令，并提供 `__dropbear_win_probe__`、`__dropbear_win_guide__`、`__dropbear_win_skill__`、`__dropbear_win_manifest__`、`__dropbear_win_mcp__` 及只读查询命令 `uname`/`sysinfo`/`cpuinfo`/`meminfo`/`diskinfo`/`toolsinfo`。
-- **配套 Rust-mux `wsl-bridge.exe`（WSL1 & WSL2）**：
-  - `vendor/wsl-bridge` 随构建脚本一同编译产出 `dist/wsl-bridge.exe`（内嵌静态 `x86_64-unknown-linux-musl` Linux Broker，WSL 内零 Python/Perl 依赖）。
-  - 检测到 `wsl-bridge.exe` 后，SSH 侧自动开放 `wsl-bridge <status|exec|bash|path|skill|mcp>` 与 `wsl-bash -c "<script>"` 绕过 `cmd.exe` 直通。
+  - SSH 登录横幅列出运行版本、可用工具和发现命令，并提供 [远程主题索引](docs/agent-mcp.md#远程主题索引) `__dropbear_win_index__`、`__dropbear_win_probe__`、`__dropbear_win_guide__`、`__dropbear_win_skill__`、`__dropbear_win_manifest__`、`__dropbear_win_mcp__` 及只读查询命令 `uname`/`sysinfo`/`cpuinfo`/`meminfo`/`diskinfo`/`toolsinfo`。
+- **内嵌 WSL 桥接程序（WSL1 和 WSL2）**
+  - 两个版本都内嵌 x64 版桥接程序和静态 Linux Broker。WSL 功能需要支持 x64 的 Windows 和已配置的 WSL 环境。
+  - 安装或运行时可释放 `wsl-bridge.exe`，供 `wsl-bridge` 和 `wsl-bash` 使用。
 
 ---
 
@@ -54,6 +68,8 @@
 
 ### 2. 安装 / 卸载 Windows 服务
 
+**从便携版确认重装会注销旧服务，并用本次配置替换旧 SSH 账号、主机密钥和授权公钥。** 仅更新程序时请使用 `--hot-upgrade`。详见[重新安装](docs/windows-service.md#从便携版重新安装)。
+
 ```powershell
 # 以管理员权限安装并启动 DropbearWin 自动服务（默认端口 22）
 .\dropbear-win-x64.exe --install-autostart
@@ -67,12 +83,16 @@
 
 ### 3. 连接与常用内置命令
 
+SFTP 和 SCP 的默认传输目录可通过 `__dropbear_win_probe__` 的 `sftp_default_dir` 查询。服务优先使用已登录用户的临时目录，其次是内置管理员的临时目录。最后回退到 `<exe_dir>\temp`，该目录会在启动和退出时清理。需要持久保存的文件请指定绝对路径。
+
 ```sh
 # 基础命令执行与 SFTP v3 文件传输
 ssh user@windows-host whoami
 sftp user@windows-host
 
 # Agent 自发现与内嵌 Skill 查询
+ssh -T user@windows-host __dropbear_win_index__
+ssh -T user@windows-host __dropbear_win_skill__ cua
 ssh user@windows-host __dropbear_win_probe__
 ssh user@windows-host __dropbear_win_guide__
 ssh user@windows-host __dropbear_win_skill__
@@ -87,7 +107,7 @@ ssh user@windows-host runas-user --list
 ssh user@windows-host runas-user --active whoami
 ssh user@windows-host bg --log C:\Windows\Temp\job.log cmd /c "echo ok"
 
-# WSL1/WSL2 直通（需配套部署 wsl-bridge.exe）
+# WSL1/WSL2 直通（桥接程序已内嵌）
 ssh user@windows-host wsl-bridge status
 ssh user@windows-host wsl-bridge skill
 ssh user@windows-host wsl-bash -c "whoami && uname -r"
@@ -140,10 +160,10 @@ rustup target add x86_64-pc-windows-gnu x86_64-unknown-linux-musl
 ./scripts/build-cross.sh --architecture x64
 ```
 
-构建流水线依次完成并输出到 `dist/`：
+构建流程如下。
 1. `rustc --target x86_64-unknown-linux-musl` 编译静态 Linux Broker（`vendor/wsl-bridge/src/broker-linux.bin`）。
-2. 共享同一 `CARGO_TARGET_DIR` 编译配套 `dist/wsl-bridge.exe`（`x86_64-pc-windows-gnu`）。
-3. 共享同一 `CARGO_TARGET_DIR` 编译 `dist/dropbear-win-x64.exe` 与 `dist/dropbear-win-x86.exe`，校验 PE 导入表（仅系统原生 DLL）并生成 `dist/build-manifest.json`。
+2. 在 Cargo 缓存中编译 x64 版 WSL 桥接程序，由 `build.rs` 嵌入主程序。
+3. 校验内嵌内容后，将两份主程序放入 `dist/`，将 SHA-256 清单写入 `build/build-manifest.json`。指定 `--architecture x64` 或 `x86` 时只输出对应架构。
 
 Windows 侧可通过 `powershell -ExecutionPolicy Bypass -File scripts/build-via-wsl.ps1 -TestOnly` 或 `powershell -ExecutionPolicy Bypass -File scripts/build-via-wsl.ps1 -Test -Deploy` 委托 `wsl-bridge.exe` 执行同一单缓存流水线；推送 `v*` Tag 会触发 `.github/workflows/release.yml` 在 `debian:trixie` 容器中自动构建并发布 GitHub Release。
 
@@ -154,39 +174,31 @@ Windows 侧可通过 `powershell -ExecutionPolicy Bypass -File scripts/build-via
 Windows 端准备 Python 和 `paramiko` 后运行：
 
 ```powershell
-# Tier-1 本机零 GUI 全协议回归（14 项：SSH/SFTP/SCP-z/DBX2/qjs/REPL/MCP/DPAPI）
-python tests\e2e_native.py dist\dropbear-win-x64.exe
+# 本机回环测试和 CUA 标准输入输出测试
+python tests\e2e_native.py (Get-Item .\dist\dropbear-win-x64-*.exe).FullName
+python tests\e2e_cua_stdio.py (Get-ChildItem .\dist\dropbear-win-*.exe).FullName
 
 # Tier-2 隔离测试机真实无头 RDP + 桌面 CUA + 遮罩 + CDP 回归（仅在专用测试主机隔离会话运行）
-set RDP_E2E_PASS=<secret> && node tests\e2e_cua_rdp_live.js --user <isolated_user>
+# 先设置测试账号 RDP_E2E_USER，并通过密钥管理器设置 RDP_E2E_PASS
+node tests\live\e2e_cua_rdp_live.js --user $env:RDP_E2E_USER
 ```
 
 `e2e_native.py` 仅启动临时数据目录与隔离 DPAPI 目录下的回环实例，不触碰生产 22 端口，也不执行任何 GUI 桌面操作。
 
 ## 仓库结构与许可
 
-| 路径 | 说明 |
+[完整目录树和维护入口](docs/README.md)列出源码、测试和内嵌资源的位置。
+
+| 目录 | 职责 |
 | --- | --- |
-| `Cargo.toml` / `Cargo.lock` / `.cargo/config.toml` | 纯 Rust 工程配置、锁文件与主/子工程共享 MinGW 交叉链接器配置 |
-| `src/main.rs` | CLI 参数解析与运行入口 |
-| `src/server.rs` | 基于 `russh` 的 SSH2 服务端与子系统分发 |
-| `src/account.rs` | PBKDF2-HMAC-SHA256 `account.conf`、`authorized_keys` 与 Ed25519 主机密钥 |
-| `src/sftp.rs` | 原生异步 SFTP v3 子系统（默认传输目录优先级：已登录用户 `AppData\Local\Temp` → 内置管理员（RID `-500`）`AppData\Local\Temp` → `<exe_dir>\temp`（重启自动清空不保留）） |
-| `src/scp.rs` | 原生 Legacy SCP（`scp -t`/`-f`/`-r`）文件与递归目录传输（相对路径默认落盘至三级临时目录（已登录用户 → 内置管理员 → `<exe_dir>\temp`）） |
-| `src/dbx.rs` | `dropbear-exec-v1`（DBX1/DBX2）结构化执行子系统 |
-| `src/qjs.rs` / `src/qjs_*.rs` | 内置 QuickJS-NG 运行时、ESM/CJS 加载器、Web API 与持久化 CUA REPL（`@oai/sky` / `@oai/cua`） |
-| `src/cua.rs` / `src/cua_ax.rs` / `src/cua_cdp.rs` / `src/cua_overlay.rs` | 跨会话 Win32/UIAutomation 桌面控制、Chromium CDP 直连与分层视觉遮罩守护进程 |
-| `src/rdp.rs` / `src/screenshot.rs` | 内置 `127.0.0.1` 无头回环 RDP 登录保活、DPAPI 零会话自愈与 PNG/JPEG 跨会话截图 |
-| `src/mcp.rs` / `src/hot_upgrade.rs` | 原生 stdio MCP（`--mcp` / `--cua-mcp`）与 Supervisor/Worker 零停机热升级 |
-| `src/exec.rs` | 命令执行、>7.5 KB 暂存、`rdp`/`cua`/`screenshot`/`runas-user`/`bg`/`wsl-bridge` 直通 |
-| `src/win_runas.rs` | `runas-user` / `bg` / `--desktop-launch` Windows 令牌与会话引擎 |
-| `src/service.rs` | Windows SCM 服务生命周期与安装/卸载 |
-| `src/agent.rs` / `src/agent-mcp.json` | 内嵌 Skill、发现横幅与 `__dropbear_win_*` 接口 |
-| `src/sysinfo.rs` | 注册表实时 `PATH` 刷新、工具发现与系统信息查询 |
-| `src/wsl.rs` / `build.rs` | 编译期内嵌 `wsl-bridge.exe` 与 `WslSupervisor` 自动探测/监管器（WTS-Session0 / MSV1_0 S4U） |
-| `vendor/wsl-bridge/` | 配套零依赖 Rust-mux WSL1/WSL2 桥接器与静态 musl Linux Broker |
-| `scripts/` | `build-cross.sh` 与 `build-via-wsl.ps1` |
-| `skills/` | Agent Skill 与原生 MCP 参考 |
-| `tests/`、`docs/` | 回归测试与说明文档 |
+| [src/ssh/](src/ssh/) | SSH 身份验证、会话、命令、SFTP、SCP 和 DBX |
+| [src/agent/](src/agent/) | 远程发现、Skill 索引和两个 MCP 端点 |
+| [src/cua/](src/cua/) | Windows 桌面、浏览器、截图、遮罩和 RDP |
+| [src/qjs/](src/qjs/) | QuickJS、内嵌 JS 和持久化 CUA REPL |
+| [src/service/](src/service/) | 安装、清理、SCM 和热升级 |
+| [src/platform/](src/platform/) | 系统信息、Windows 用户令牌和 WSL 桥接 |
+| [skills/dropbear-win/](skills/dropbear-win/) | 内嵌操作指南和按需读取的主题文档 |
+| [scripts/](scripts/) · [tests/](tests/) | 构建脚本和回归测试 |
+| [vendor/](vendor/) | WSL 桥接子工程与原版 CUA 参考包 |
 
 许可与版权见 [LICENSE](LICENSE)；目标仓库初始化时的 [MPL 2.0 许可文本](LICENSES/MPL-2.0.txt) 单独保留。

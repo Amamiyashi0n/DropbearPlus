@@ -14,9 +14,28 @@ sc.exe qc DropbearWin
 sc.exe query DropbearWin
 ```
 
-内置安装把 EXE 放到系统盘的 `Program Files\DropbearWin`，将 `account.conf`、`hostkey_ed25519_openssh` 和 `authorized_keys` 迁移到 `%ProgramData%\DropbearWin` 后注册自动启动服务。已存在的不同数据不会被覆盖。无有效账号时，可先用 `--setup` 或 `--set-account <user> <pass>` 初始化。安装会生成 CLI shims 和 `uninstall-dropbear-service.cmd`。MCP 直接用 EXE 的 `--mcp` 或 `--cua-mcp`，无外置脚本。
+内置安装把 EXE 放到系统盘的 `Program Files\DropbearWin`，将 `account.conf`、`hostkey_ed25519_openssh` 和 `authorized_keys` 迁移到 `%ProgramData%\DropbearWin` 后注册自动启动服务。首次安装遇到残留的不同配置会报冲突。无有效账号时，可先用 `--setup` 或 `--set-account <user> <pass>` 初始化。安装会生成 CLI shims 和 `uninstall-dropbear-service.cmd`。MCP 直接用 EXE 的 `--mcp` 或 `--cua-mcp`，无外置脚本。
 
-交互控制台启动便携实例时，程序可能询问是否注册服务。拒绝后继续前台运行；重定向 stdin 的非交互进程不会提示安装。用 `--data-dir <dir>` 指定独立数据目录，前台监听可使用 `-b 127.0.0.1 -p 22222`。端口冲突会报错退出，不接管已有监听。
+### 从 Windows OpenSSH 切换到 DropbearWin
+
+在目标机的本地管理员终端运行 `.\dropbear-win-x64.exe --check-port22` 可以只读检查 TCP 22。指定 `--bind 127.0.0.1` 可检查特定地址。端口空闲或由受管 DropbearWin 占用时，按常规安装或重装流程处理。
+
+双击 EXE 确认安装，或在本地交互终端运行 `--install-autostart`。仅当监听 PID 与 Windows 独立服务 `sshd` 的 PID 一致，且服务程序为 `sshd.exe` 时，安装器才提示切换。切换会影响 SSH 会话，DropbearWin 使用自己的账号和主机密钥。按回车或输入 `N` 取消，输入 `Y` 后安装器会再次核对端口归属，正常停止 OpenSSH，并启动设为自动启动的 DropbearWin。确认新服务持有监听端口且工作进程就绪后，安装器才将 `sshd` 启动类型设为禁用。若新服务启动或验证失败，安装器会尝试恢复 OpenSSH。
+
+其他程序占用、多个 PID 冲突或无法核实身份时，安装器保留原程序并报告冲突。通过 SSH 或非交互模式安装不会自动停止 OpenSSH。使用其他端口、仅前台运行、热升级或开机启动时均不会触发迁移。
+
+卸载 DropbearWin 后，如需恢复 OpenSSH，在管理员 PowerShell 中执行 `Set-Service -Name sshd -StartupType Automatic` 和 `Start-Service -Name sshd`。如果原先手动启动，请将 `Automatic` 换成 `Manual`。
+
+### 从便携版重新安装
+
+从桌面等位置运行新版 EXE，使用它旁边的 `dropbear-win-data`。需要重新设置账号时可以运行 `--setup`。检测到同名受管服务后，确认 `Uninstall and reinstall? [y/N]` 将停止并注销原服务，替换主程序和 SSH 身份，再重新注册和启动服务。已有 SSH 会话会断开。
+
+- 输入 `Y` 或 `Yes` 确认。输入 `N`、`No` 或直接回车取消并退出。其他输入会重新询问。非交互执行 `--install-autostart` 时不会询问。
+- 默认安装使用便携版的账号和授权公钥。便携目录中缺少 `authorized_keys` 时清除原服务的授权公钥，缺少主机密钥时生成新密钥。客户端收到密钥变更警告时，先在目标机核对新指纹。
+- 安装器在受保护的数据目录内暂存并校验新身份。服务报告运行后清除旧身份备份。启动失败时尝试恢复原文件和服务。若恢复失败，请查看错误信息及数据目录中的 `.ssh-reinstall`，不要直接删除恢复文件。
+- 显式指定 `--data-dir` 会直接使用指定目录。重装不会清空其他用户文件、日志或 RDP 配置。只更新程序并保留账号时使用 `--hot-upgrade`。
+
+首次安装时拒绝注册可继续前台运行。前台测试可使用 `-b 127.0.0.1 -p 22222 --data-dir <dir>`。
 
 也可手工注册，由 SCM 以 `--service [name]` 启动。例如：
 
@@ -26,6 +45,14 @@ Start-Service DropbearWin
 ```
 
 手工注册不迁移数据，请先初始化所选目录。排障时检查 SCM 状态及数据目录中的 `service.log`。
+
+## 内嵌 CUA 的安装与清理
+
+安装只需主程序。受管安装、服务启动和同步安装文件的热升级均会维护 `cua-mcp.exe` 硬链接以及 `cua-mcp.cmd`、`cua-repl.cmd`。这三个入口运行同一份内嵌 Rust CUA，卸载也会移除它们。可直接将 MCP 客户端指向 `C:\Program Files\DropbearWin\cua-mcp.exe`。参见 [CUA 使用说明](cua-rust.md)。
+
+刷新入口成功后才清理安装目录顶层的旧版文件。仅删除主程序与已知入口的指定格式 `.prev` 备份，以及与已知 SHA-256 匹配的旧启动器、broker、host、helper 和 node_repl。跳过子目录、重解析点和内容不匹配的文件。被占用的文件记录到 pending，下次维护重试。安装输出、服务日志及热升级的 `install_maintenance.install_cleanup` 提供清理记录。旧版 Supervisor 的兼容维护结果见 service.log。
+
+此清理不会递归移除旧运行时目录、用户资料或仓库中的 vendor/cua。原有的 Codex notify 修复逻辑仍会处理旧版 cua-amiya-helper.exe 的通知包装。原有便携版迁移流程在满足条件时仍会清理便携副本及已迁移的数据文件。
 
 ## 热升级与卸载
 
