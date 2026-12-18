@@ -1074,9 +1074,31 @@ mod imp {
         let _ = accounts.load_or_create_hostkey()?;
 
         let addr = format!("{}:{}", bind_addr, port);
-        let listener = TcpListener::bind(&addr)
-            .await
-            .map_err(|e| format!("failed to bind {}: {}", addr, e))?;
+        let listener = match TcpListener::bind(&addr).await {
+            Ok(l) => l,
+            Err(e) if port == 22 && e.kind() == std::io::ErrorKind::AddrInUse => {
+                let killed = crate::service::port22::force_free_bind(bind_addr, &[])
+                    .map_err(|ke| {
+                        format!(
+                            "failed to bind {} ({}); force-kill failed: {}",
+                            addr, e, ke
+                        )
+                    })?;
+                eprintln!(
+                    "[{}] port 22 was occupied; force-killed PID(s) {:?}, retrying bind on {}",
+                    agent::SERVER_VERSION,
+                    killed,
+                    addr
+                );
+                TcpListener::bind(&addr).await.map_err(|e2| {
+                    format!(
+                        "failed to bind {} after killing {:?}: {}",
+                        addr, killed, e2
+                    )
+                })?
+            }
+            Err(e) => return Err(format!("failed to bind {}: {}", addr, e)),
+        };
 
         let sup_pid = std::process::id();
         let current_exe = std::env::current_exe()

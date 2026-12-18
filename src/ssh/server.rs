@@ -354,9 +354,31 @@ where
     };
     let config = Arc::new(config);
     let addr = format!("{}:{}", bind_addr, port);
-    let listener = tokio::net::TcpListener::bind(&addr)
-        .await
-        .map_err(|e| format!("failed to bind {}: {}", addr, e))?;
+    let listener = match tokio::net::TcpListener::bind(&addr).await {
+        Ok(l) => l,
+        #[cfg(windows)]
+        Err(e) if port == 22 && e.kind() == std::io::ErrorKind::AddrInUse => {
+            let killed = crate::service::port22::force_free_bind(bind_addr, &[]).map_err(|ke| {
+                format!(
+                    "failed to bind {} ({}); force-kill failed: {}",
+                    addr, e, ke
+                )
+            })?;
+            eprintln!(
+                "[{}] port 22 was occupied; force-killed PID(s) {:?}, retrying bind on {}",
+                agent::SERVER_VERSION,
+                killed,
+                addr
+            );
+            tokio::net::TcpListener::bind(&addr).await.map_err(|e2| {
+                format!(
+                    "failed to bind {} after killing {:?}: {}",
+                    addr, killed, e2
+                )
+            })?
+        }
+        Err(e) => return Err(format!("failed to bind {}: {}", addr, e)),
+    };
     eprintln!(
         "[{}] listening on {} (data_dir={})",
         agent::SERVER_VERSION,

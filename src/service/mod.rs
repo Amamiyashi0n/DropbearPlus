@@ -2,7 +2,7 @@ pub mod hot_upgrade;
 #[cfg(windows)]
 pub mod startup;
 #[cfg(any(windows, test))]
-mod port22;
+pub(crate) mod port22;
 
 #[cfg(windows)]
 use crate::account::{self, AccountStore};

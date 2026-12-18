@@ -4,7 +4,7 @@ use crate::service::port22::{self, Plan};
 use std::net::IpAddr;
 use windows_sys::Win32::System::Services::{
     QueryServiceStatusEx, SC_STATUS_PROCESS_INFO, SERVICE_CHANGE_CONFIG, SERVICE_DISABLED,
-    SERVICE_NO_CHANGE, SERVICE_QUERY_STATUS, SERVICE_START, SERVICE_STATUS_PROCESS, SERVICE_STOP,
+    SERVICE_NO_CHANGE, SERVICE_QUERY_STATUS, SERVICE_STATUS_PROCESS,
 };
 
 fn pid(svc: SC_HANDLE) -> Result<Option<u32>, String> {
@@ -83,6 +83,7 @@ pub fn check_port22(address: &str, name: &str) -> Result<(), String> {
         Plan::Free => println!("{bind}:22 has no matching listener."),
         Plan::Existing => println!("{bind}:22 belongs to {name}."),
         Plan::OpenSsh(id) => println!("{bind}:22 belongs to OpenSSH (sshd, PID {id})."),
+        Plan::Occupied(pids) => println!("{bind}:22 is occupied by PID(s) {pids:?}."),
     }
     Ok(())
 }
@@ -94,9 +95,21 @@ fn parse_bind(address: &str) -> Result<IpAddr, String> {
         .map_err(|_| "Use a numeric --bind address to inspect TCP 22".into())
 }
 
+fn is_sshd_among(pids: &[u32]) -> bool {
+    let raw = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT) };
+    if raw.is_null() {
+        return false;
+    }
+    let manager = ServiceHandle(raw);
+    let access = SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS;
+    open(manager.0, "sshd", access)
+        .and_then(|s| verified_sshd(s.0))
+        .is_some_and(|sshd_pid| pids.contains(&sshd_pid))
+}
+
 pub(super) struct Migration {
     bind: IpAddr,
-    expected: u32,
+    disable_sshd: bool,
 }
 
 pub(super) fn prepare(opts: &InstallOptions) -> Result<Option<Migration>, String> {
@@ -106,25 +119,39 @@ pub(super) fn prepare(opts: &InstallOptions) -> Result<Option<Migration>, String
     if opts.service_name.eq_ignore_ascii_case("sshd") {
         return Err("Use a distinct service name for DropbearWin; sshd must retain its original registration.".into());
     }
-    // Preserve hostname-based installs without ever stopping sshd on an ambiguous DNS result.
     let Ok(bind) = parse_bind(&opts.bind_addr) else {
-        std::net::TcpListener::bind((opts.bind_addr.as_str(), 22)).map_err(|e| {
-            format!("Cannot bind TCP 22: {e}. Use a numeric --bind address for SSH migration.")
-        })?;
+        if let Err(e) = std::net::TcpListener::bind((opts.bind_addr.as_str(), 22)) {
+            if e.kind() == std::io::ErrorKind::AddrInUse {
+                let killed = port22::force_free_bind(&opts.bind_addr, &[])?;
+                startup::note(format_args!(
+                    "TCP 22 on {} was occupied; force-killed PID(s) {killed:?}.",
+                    opts.bind_addr
+                ));
+            } else {
+                return Err(format!("Cannot bind TCP 22: {e}"));
+            }
+        }
         return Ok(None);
     };
-    let Plan::OpenSsh(expected) = inspect(bind, &opts.service_name)? else {
-        return Ok(None);
-    };
-    if !is_interactive_console() || std::env::var_os("SSH_CONNECTION").is_some() {
-        return Err(format!("OpenSSH (sshd, PID {expected}) owns TCP 22. Run the installer at the Windows console to migrate or choose another port."));
+    match inspect(bind, &opts.service_name)? {
+        Plan::Free | Plan::Existing => Ok(None),
+        Plan::OpenSsh(id) => {
+            startup::note(format_args!(
+                "TCP 22 on {bind} is occupied by OpenSSH (sshd, PID {id}); will force-kill and disable sshd."
+            ));
+            Ok(Some(Migration {
+                bind,
+                disable_sshd: true,
+            }))
+        }
+        Plan::Occupied(pids) => {
+            let disable_sshd = is_sshd_among(&pids);
+            startup::note(format_args!(
+                "TCP 22 on {bind} is occupied by PID(s) {pids:?}; will force-kill occupying process(es)."
+            ));
+            Ok(Some(Migration { bind, disable_sshd }))
+        }
     }
-    if !read_yes_confirmation(&format!(
-        "\nOpenSSH (sshd.exe, PID {expected}) owns TCP 22. SSH sessions may disconnect.\nStop sshd and disable its startup after {} takes over TCP 22? [y/N] ", opts.service_name
-    ))? {
-        return Err("Cancelled. OpenSSH was left unchanged.".into());
-    }
-    Ok(Some(Migration { bind, expected }))
 }
 
 impl Migration {
@@ -134,35 +161,35 @@ impl Migration {
         replacement: SC_HANDLE,
         name: &str,
     ) -> Result<(), String> {
-        let sshd = open(
-            scm,
-            "sshd",
-            SERVICE_QUERY_CONFIG
-                | SERVICE_QUERY_STATUS
-                | SERVICE_START
-                | SERVICE_STOP
-                | SERVICE_CHANGE_CONFIG,
-        )
-        .ok_or("Cannot open sshd for migration")?;
-        if verified_sshd(sshd.0) != Some(self.expected)
-            || port22::owners(self.bind)? != [self.expected]
-        {
-            return Err("TCP 22 ownership changed after confirmation. Retry installation.".into());
+        if self.disable_sshd {
+            if let Some(sshd) = open(scm, "sshd", SERVICE_CHANGE_CONFIG) {
+                disable_service(sshd.0)?;
+            }
         }
-        stop_service_for_replacement(sshd.0, "sshd")?;
-        let result = start_registered(replacement)
-            .and_then(|_| self.wait_for_listener(replacement, name))
-            .and_then(|_| disable_stopped(sshd.0));
-        if let Err(error) = result {
-            let stopped = stop_service_for_replacement(replacement, name);
-            let restored = start_registered(sshd.0);
-            return Err(format!(
-                "{error}. DropbearWin stop: {stopped:?}. OpenSSH restart: {restored:?}"
+        let killed = port22::force_free_ip(self.bind, &[])?;
+        if !killed.is_empty() {
+            startup::note(format_args!(
+                "Force-killed PID(s) {killed:?} occupying {}:22.",
+                self.bind
             ));
         }
-        println!(
-            "TCP 22 verified. OpenSSH (sshd) stopped and disabled; {name} is set to Automatic."
-        );
+        let result = start_registered(replacement)
+            .and_then(|_| self.wait_for_listener(replacement, name));
+        if let Err(error) = result {
+            let stopped = stop_service_for_replacement(replacement, name);
+            return Err(format!(
+                "{error}. DropbearWin stop: {stopped:?}."
+            ));
+        }
+        if self.disable_sshd {
+            println!(
+                "TCP 22 acquired (force-killed PID(s) {killed:?}; sshd disabled; {name} is set to Automatic)."
+            );
+        } else {
+            println!(
+                "TCP 22 acquired (force-killed PID(s) {killed:?}; {name} is set to Automatic)."
+            );
+        }
         Ok(())
     }
 
@@ -194,12 +221,8 @@ impl Migration {
     }
 }
 
-fn disable_stopped(svc: SC_HANDLE) -> Result<(), String> {
+fn disable_service(svc: SC_HANDLE) -> Result<(), String> {
     unsafe {
-        let mut status = std::mem::zeroed();
-        if QueryServiceStatus(svc, &mut status) == 0 || status.dwCurrentState != SERVICE_STOPPED {
-            return Err("sshd did not stay stopped".into());
-        }
         if ChangeServiceConfigW(
             svc,
             SERVICE_NO_CHANGE,

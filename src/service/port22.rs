@@ -1,5 +1,5 @@
-//! Installation-only Windows SSH listener checks. Never terminate a process by PID.
-use std::net::IpAddr;
+//! Windows TCP 22 listener inspection and force-kill takeover helpers.
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 pub(super) fn conflicts(bind: IpAddr, local: IpAddr, port: u16) -> bool {
     port == 22
@@ -12,6 +12,7 @@ pub(super) enum Plan {
     Free,
     Existing,
     OpenSsh(u32),
+    Occupied(Vec<u32>),
 }
 
 pub(super) fn classify(
@@ -19,12 +20,47 @@ pub(super) fn classify(
     current: Option<u32>,
     sshd: Option<u32>,
 ) -> Result<Plan, String> {
-    match owners {
-        [] => Ok(Plan::Free),
-        &[pid] if pid != 0 && Some(pid) == current => Ok(Plan::Existing),
-        &[pid] if pid != 0 && Some(pid) == sshd => Ok(Plan::OpenSsh(pid)),
-        _ => Err(format!("TCP 22 is occupied by PID(s) {owners:?}. No service changed. Check the listener or use --port 2222.")),
+    if owners.is_empty() {
+        return Ok(Plan::Free);
     }
+    let others: Vec<u32> = owners
+        .iter()
+        .copied()
+        .filter(|&pid| pid == 0 || Some(pid) != current)
+        .collect();
+    if others.is_empty() {
+        return Ok(Plan::Existing);
+    }
+    if others.iter().any(|&pid| pid == 0 || pid == 4) {
+        return Err(format!(
+            "TCP 22 is occupied by Windows System PID(s) {others:?}, which cannot be terminated."
+        ));
+    }
+    if others.len() == 1 && Some(others[0]) == sshd {
+        return Ok(Plan::OpenSsh(others[0]));
+    }
+    Ok(Plan::Occupied(others))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn resolve_bind_ips(bind_addr: &str) -> Vec<IpAddr> {
+    let trimmed = bind_addr.trim_matches(['[', ']']);
+    if let Ok(ip) = trimmed.parse::<IpAddr>() {
+        return vec![ip];
+    }
+    use std::net::ToSocketAddrs;
+    if let Ok(addrs) = (trimmed, 22u16).to_socket_addrs() {
+        let mut ips: Vec<IpAddr> = addrs.map(|a| a.ip()).collect();
+        ips.sort_unstable();
+        ips.dedup();
+        if !ips.is_empty() {
+            return ips;
+        }
+    }
+    vec![
+        IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+    ]
 }
 
 #[cfg(windows)]
@@ -96,6 +132,108 @@ pub(super) fn owners(bind: IpAddr) -> Result<Vec<u32>, String> {
     Err("TCP listener table changed repeatedly. Retry installation.".into())
 }
 
+#[cfg(windows)]
+struct ProcessHandle(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Drop for ProcessHandle {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn force_kill_pid(pid: u32) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::{
+        GetLastError, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    };
+    if pid == 0 || pid == 4 {
+        return Err(format!("Cannot terminate Windows System PID {pid}"));
+    }
+    if pid == std::process::id() {
+        return Ok(());
+    }
+    unsafe {
+        let raw = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid);
+        if raw.is_null() {
+            let err = GetLastError();
+            if err == ERROR_INVALID_PARAMETER {
+                return Ok(());
+            }
+            return Err(format!("OpenProcess(PID {pid}) failed: Windows error {err}"));
+        }
+        let handle = ProcessHandle(raw);
+        if TerminateProcess(handle.0, 1) == 0 {
+            let err = GetLastError();
+            if err == ERROR_ACCESS_DENIED && WaitForSingleObject(handle.0, 0) == WAIT_OBJECT_0 {
+                return Ok(());
+            }
+            return Err(format!(
+                "TerminateProcess(PID {pid}) failed: Windows error {err}"
+            ));
+        }
+        let wait = WaitForSingleObject(handle.0, 5_000);
+        if wait == WAIT_OBJECT_0 {
+            Ok(())
+        } else if wait == WAIT_TIMEOUT {
+            Err(format!(
+                "PID {pid} did not exit within 5s after TerminateProcess"
+            ))
+        } else {
+            Err(format!(
+                "WaitForSingleObject(PID {pid}) failed: Windows error {}",
+                GetLastError()
+            ))
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn force_free_ip(bind: IpAddr, exclude_pids: &[u32]) -> Result<Vec<u32>, String> {
+    use std::time::{Duration, Instant};
+    let self_pid = std::process::id();
+    let mut killed = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let current_owners = owners(bind)?;
+        let targets: Vec<u32> = current_owners
+            .into_iter()
+            .filter(|&pid| pid != self_pid && !exclude_pids.contains(&pid))
+            .collect();
+        if targets.is_empty() {
+            killed.sort_unstable();
+            killed.dedup();
+            return Ok(killed);
+        }
+        for pid in &targets {
+            force_kill_pid(*pid)?;
+            killed.push(*pid);
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "TCP 22 on {bind} is still occupied by PID(s) {targets:?} after TerminateProcess"
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn force_free_bind(bind_addr: &str, exclude_pids: &[u32]) -> Result<Vec<u32>, String> {
+    let mut killed = Vec::new();
+    for ip in resolve_bind_ips(bind_addr) {
+        killed.extend(force_free_ip(ip, exclude_pids)?);
+    }
+    killed.sort_unstable();
+    killed.dedup();
+    Ok(killed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,12 +249,31 @@ mod tests {
         assert!(conflicts("::".parse().unwrap(), "::1".parse().unwrap(), 22));
     }
     #[test]
-    fn only_unique_verified_sshd_can_be_migrated() {
+    fn classify_identifies_free_existing_openssh_and_occupants() {
         assert_eq!(classify(&[], None, Some(4)), Ok(Plan::Free));
         assert_eq!(classify(&[10], Some(10), None), Ok(Plan::Existing));
         assert_eq!(classify(&[12], None, Some(12)), Ok(Plan::OpenSsh(12)));
-        assert!(classify(&[12], None, Some(11)).is_err());
+        assert_eq!(
+            classify(&[12], None, Some(11)),
+            Ok(Plan::Occupied(vec![12]))
+        );
+        assert_eq!(classify(&[10, 12], Some(10), Some(12)), Ok(Plan::OpenSsh(12)));
+        assert_eq!(
+            classify(&[10, 12, 13], Some(10), Some(12)),
+            Ok(Plan::Occupied(vec![12, 13]))
+        );
         assert!(classify(&[0], None, Some(0)).is_err());
-        assert!(classify(&[10, 12], Some(10), Some(12)).is_err());
+        assert!(classify(&[4], None, None).is_err());
+    }
+    #[test]
+    fn resolve_bind_ips_parses_numeric_and_bracketed_ipv6() {
+        assert_eq!(
+            resolve_bind_ips("0.0.0.0"),
+            vec![IpAddr::V4(Ipv4Addr::UNSPECIFIED)]
+        );
+        assert_eq!(
+            resolve_bind_ips("[::1]"),
+            vec![IpAddr::V6(Ipv6Addr::LOCALHOST)]
+        );
     }
 }
