@@ -39,6 +39,8 @@ impl Replacement {
         match state {
             ServiceInstallState::ReinstallingManaged => Self::prepare(source, target).map(Some),
             ServiceInstallState::NotInstalled
+            | ServiceInstallState::ReplacingOther
+            | ServiceInstallState::MigratingCurrent
                 if opts.data_dir.is_none()
                     && opts.service_name.eq_ignore_ascii_case(DEFAULT_SERVICE_NAME) =>
             {
@@ -273,5 +275,36 @@ mod tests {
         assert_eq!(fs::read(dst.join("notes")).unwrap(), b"user");
         assert!(!dst.join(".ssh-reinstall").exists());
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn replacing_other_and_migrating_replace_existing_programdata_identity() {
+        for state in [
+            ServiceInstallState::ReplacingOther,
+            ServiceInstallState::MigratingCurrent,
+        ] {
+            let base = std::env::temp_dir().join(format!("dbw-replace-{}", rand::random::<u64>()));
+            let src = base.join("portable");
+            let dst = base.join("programdata");
+            let old = AccountStore::new(Some(dst.clone())).unwrap();
+            let new = AccountStore::new(Some(src.clone())).unwrap();
+            old.write_account("olduser", "oldpass").unwrap();
+            new.write_account("newuser", "newpass").unwrap();
+            let opts = InstallOptions {
+                service_name: DEFAULT_SERVICE_NAME.into(),
+                port: 22,
+                bind_addr: "0.0.0.0".into(),
+                data_dir: None,
+                elevated_relaunch: false,
+            };
+            let mut tx = Replacement::for_install(state, &opts, &src, &dst)
+                .unwrap()
+                .expect("expected transactional replacement");
+            tx.apply().unwrap();
+            tx.commit().unwrap();
+            assert_eq!(old.load_account().unwrap().username, "newuser");
+            assert!(!dst.join(".ssh-reinstall").exists());
+            fs::remove_dir_all(base).unwrap();
+        }
     }
 }

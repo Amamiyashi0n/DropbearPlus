@@ -1566,8 +1566,15 @@ mod win_scm {
             state, opts, source_data_dir, &target_data_dir,
         )?;
         let stale_identity = state == ServiceInstallState::NotInstalled && identity.is_some();
-        if stale_identity {
-            startup::note("Found SSH data from a previous installation. Using the validated portable account and keys with rollback protection.");
+        if identity.is_some()
+            && matches!(
+                state,
+                ServiceInstallState::NotInstalled
+                    | ServiceInstallState::ReplacingOther
+                    | ServiceInstallState::MigratingCurrent
+            )
+        {
+            startup::note("Found SSH data from a previous installation. Replacing with the validated portable account and keys with rollback protection.");
         }
         if reinstall && identity.is_none() {
             // An explicit --data-dir is the chosen service store, never a
