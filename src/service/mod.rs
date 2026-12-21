@@ -79,11 +79,12 @@ pub fn build_service_binary_path(exe: &Path, opts: &InstallOptions) -> String {
 }
 
 
-pub const CLI_SHIM_EXES: &[&str] = &["runas-user.exe", "bg.exe", "qjs.exe", "cua.exe", "cua-mcp.exe", "rdp.exe", "screenshot.exe"];
+pub const CLI_SHIM_EXES: &[&str] = &["runas-user.exe", "bg.exe", "qjs.exe", "cua.exe", "cua-mcp.exe", "rdp.exe", "screenshot.exe", "copyparty.exe"];
 pub const CLI_SHIM_CMDS: &[(&str, &str)] = &[
     ("runas-user.cmd", "--runas-user"),
     ("bg.cmd", "--bg"),
     ("qjs.cmd", "--qjs"),
+    ("copyparty.cmd", "--copyparty"),
     ("cua.cmd", "--cua"),
     ("rdp.cmd", "--rdp"),
     ("cua-repl.cmd", "--cua-mcp"),

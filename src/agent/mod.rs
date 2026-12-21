@@ -33,7 +33,7 @@ pub fn agent_banner() -> String {
     };
 
     format!(
-        "\r\n[{ver}] rust | SFTP/SCP(-z compressed-stage preferred, user Temp) | >7.5KB auto-stage(PS/Py/Node/wsl-bash) | qjs(script-first) | mcp | runas-user | screenshot | cua | rdp | bg | dropbear-exec-v1{wsl_cap}\r\n\
+        "\r\n[{ver}] rust | copyparty(recommended HTTP/WebDAV/up2k transfer) | SFTP/SCP(-z) | >7.5KB auto-stage | qjs(script-first) | mcp | runas-user | screenshot | cua | rdp | bg | dropbear-exec-v1{wsl_cap}\r\n\
 Tools: {tools}\r\n\
 Probe: __dropbear_win_probe__ | __dropbear_win_index__ | __dropbear_win_guide__ | __dropbear_win_skill__ | __dropbear_win_manifest__ | sysinfo | toolsinfo{wsl_probe}\r\n",
         ver = SERVER_VERSION,
@@ -140,9 +140,12 @@ pub fn probe_json(ssh_user: &str, shell_backend: &str, port: u16) -> String {
             .chain(crate::service::CLI_SHIM_CMDS.iter().map(|(name, _)| *name)).collect();
         m.insert("cli_shims".to_string(), json!(shims));
         m.insert("cua_mcp_embedded".to_string(), Value::Bool(true));
+        m.insert("copyparty".to_string(), Value::Bool(true));
+        m.insert("copyparty_version".to_string(), Value::String(crate::copyparty::config::COPYPARTY_COMPAT_VERSION.to_string()));
+        m.insert("copyparty_command".to_string(), Value::String("copyparty [args...]".to_string()));
         m.insert("scp_compressed".to_string(), Value::Bool(true));
         m.insert("scp_compression".to_string(), Value::String("gzip-stage".to_string()));
-        m.insert("transfer_preference".to_string(), Value::String("scp -z (compress-to-disk before transfer) / scp -O -C".to_string()));
+        m.insert("transfer_preference".to_string(), Value::String("copyparty (embedded HTTP/WebDAV/up2k/zip, recommended); fallback: scp -z / scp -O -C / sftp".to_string()));
         m.insert("hot_upgrade".to_string(), Value::Bool(true));
         m.insert("session_screenshot".to_string(), Value::Bool(true));
         m.insert("cua".to_string(), Value::Bool(true));
@@ -192,7 +195,7 @@ Discover: `__dropbear_win_index__`, `__dropbear_win_probe__`, `__dropbear_win_ma
    - MCP options: `module`, `script`, `std`, `include`, `env`, `memory_limit`, `stack_size`. See `tools/list` or `qjs --help`.\n\
 2. **Tier 2: `wsl-bridge` / `dropbear_wsl`** — Linux/POSIX tooling (`git`, `cargo`, pipelines). Check `wsl-bridge status`.\n\
 3. **Tier 3: `dropbear_exec` / Windows shell** — Windows-only COM/WMI/SCM and shell commands.\n\
-Built-ins & shims: `runas-user`, `bg`, `rdp`, `cua`, `screenshot` (`--format jpeg --include-overlay`), `--mcp`, `--cua-mcp`, `scp -z`.\n",
+Built-ins & shims: `copyparty` (recommended transfer: HTTP/WebDAV/up2k/zip), `runas-user`, `bg`, `rdp`, `cua`, `screenshot` (`--format jpeg --include-overlay`), `--mcp`, `--cua-mcp`, `scp -z` (SSH fallback).\n",
         ver = SERVER_VERSION,
         ssh_user = ssh_user,
         win_user = sec.windows_user,

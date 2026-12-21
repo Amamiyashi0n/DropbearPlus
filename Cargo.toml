@@ -23,6 +23,9 @@ toml_edit = "0.25"
 flate2 = "1"
 rquickjs = { version = "0.15", features = ["loader"] }
 
+[build-dependencies]
+flate2 = "1"
+
 [target.'cfg(windows)'.dependencies]
 ironrdp-core = "0.3"
 ironrdp-pdu = "0.11"

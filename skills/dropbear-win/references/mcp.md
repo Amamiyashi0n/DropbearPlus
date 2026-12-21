@@ -15,9 +15,10 @@ The general manifest reports `storage: "in-binary"` and SHA-256 values. Read it 
 
 ## Execution
 
-1. Use `dropbear_qjs` for JavaScript, files, networking, and exact-argv process execution. See its parameters and runtime APIs below.
-2. Use `dropbear_wsl` with an `args` array for Linux tools, for example `{"args":["exec","--","git","status"]}`.
-3. Use `dropbear_exec` for commands that require a Windows shell. Pass `command`, optionally `cwd` and `shell` (`cmd` or `powershell`).
+1. Use `dropbear_copyparty` (**recommended for file transfers**) to manage the embedded HTTP/1.1 + WebDAV + `up2k` + streaming zip/tar + share-link server. Actions: `start`, `status`, `stop`, `scan`, `list_shares`, `create_share`, `delete_share`, `search`, `recent_uploads`. Use `detached: true` only when the server must outlive the MCP session; otherwise it runs in-process and stops on `stop` or session exit. Fall back to `scp -z` / `sftp` when no HTTP port is desired.
+2. Use `dropbear_qjs` for JavaScript, files, networking, and exact-argv process execution. See its parameters and runtime APIs below.
+3. Use `dropbear_wsl` with an `args` array for Linux tools, for example `{"args":["exec","--","git","status"]}`.
+4. Use `dropbear_exec` for commands that require a Windows shell. Pass `command`, optionally `cwd` and `shell` (`cmd` or `powershell`).
 
 `dropbear_context` reports the Windows user, token and session. An SSH username does not select a Windows user. `dropbear_runas_user` and `dropbear_bg_start` accept the native command's argument string in `args`; `{"args":"--list"}` on the former enumerates WTS sessions. `dropbear-exec-v1` is an independent SSH subsystem with DBX1/DBX2 framing, not an MCP tool.
 

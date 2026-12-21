@@ -26,7 +26,7 @@ Cache documentation by host and SHA-256. Refresh live context on reconnect.
 | [mcp](references/mcp.md) | Connect and inspect schemas | `dropbear_manifest`, `dropbear_skill` |
 | [qjs](references/qjs.md) | Files, HTTP and exact argv | Prefer `dropbear_qjs`, use `dropbear_exec` for Windows shell features |
 | wsl | Linux git, cargo and pipelines | Check `wsl-bridge status`, read `dropbear://wsl-skill`, use `dropbear_wsl` |
-| [transfer](references/transfer.md) | SCP and SFTP | Check `sftp_default_dir` |
+| [transfer](references/transfer.md) | **copyparty (recommended)**, SCP and SFTP | Prefer `dropbear_copyparty` (HTTP/WebDAV/up2k/zip); fallback `scp -z` / `sftp` (`sftp_default_dir`) |
 | [sessions](references/sessions.md) | WTS users and background tasks | `dropbear_runas_user`, `dropbear_bg_start` |
 | [cua](references/cua.md) | Desktop, RDP, browser and screenshots | `dropbear_cua`, `dropbear_cua_repl`, `dropbear_rdp`, `dropbear_session_screenshot` |
 

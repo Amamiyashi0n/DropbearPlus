@@ -644,6 +644,20 @@ pub async fn run_exec(
         return;
     }
 
+    // 1a-0. Built-in copyparty HTTP/WebDAV/up2k file server
+    if crate::copyparty::is_copyparty_command(cand_str) {
+        let cmd_owned = builtin_cand.clone();
+        let res = tokio::task::spawn_blocking(move || crate::copyparty::run_copyparty_command_line(&cmd_owned, lead_cwd.as_deref()))
+            .await
+            .unwrap_or_else(|_| crate::win_runas::RunasOutput {
+                stdout: Vec::new(),
+                stderr: b"copyparty: worker panicked\n".to_vec(),
+                exit_code: 1,
+            });
+        send_builtin_output(channel_id, &handle, res.stdout, res.stderr, res.exit_code, builtin_redir).await;
+        return;
+    }
+
     // 1a-0. Built-in cua command (native cross-session desktop automation)
     if crate::cua::is_cua_command(cand_str) {
         let cmd_owned = builtin_cand.clone();

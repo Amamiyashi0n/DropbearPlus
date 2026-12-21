@@ -3,6 +3,7 @@
 #![recursion_limit = "256"] // Expanded dropbear_cua JSON schema.
 
 pub mod agent;
+pub mod copyparty;
 pub mod cua;
 pub mod platform;
 pub mod qjs;

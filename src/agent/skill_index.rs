@@ -41,7 +41,7 @@ pub const TOPICS: &[Topic] = &[
     reference!("host", "Windows identity and tools / 主机身份与环境", &["dropbear_context", "dropbear_sysinfo"]),
     reference!("mcp", "SSH stdio and MCP parameters / 连接与参数", &["dropbear_manifest", "dropbear_skill"]),
     reference!("qjs", "QuickJS, files, HTTP and shell / 脚本与文件操作", &["dropbear_qjs", "dropbear_exec"]),
-    reference!("transfer", "SCP and SFTP / 文件传输", &[]),
+    reference!("transfer", "copyparty (recommended), SCP and SFTP / 推荐文件传输", &["dropbear_copyparty"]),
     reference!("sessions", "WTS users and background processes / 用户会话与后台进程", &["dropbear_runas_user", "dropbear_bg_start"]),
     reference!("cua", "Desktop, browser, RDP and screenshots / 桌面、浏览器与截图", &["dropbear_cua", "dropbear_cua_repl", "dropbear_rdp", "dropbear_session_screenshot"]),
 ];

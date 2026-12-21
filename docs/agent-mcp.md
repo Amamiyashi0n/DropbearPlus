@@ -47,6 +47,7 @@ ssh -T HOST __dropbear_win_skill__ cua
 
 | 用途 | 工具 |
 | --- | --- |
+| 推荐文件传输（HTTP / WebDAV / `up2k` / 流式 zip·tar / 分享链接） | 首选 `dropbear_copyparty`（`start` / `status` / `stop` / `scan` / `search` / `recent_uploads` / `create_share` / `list_shares` / `delete_share`；`detached: true` 可脱离 MCP 会话常驻）。仅在不方便开 HTTP 端口时回退到 `scp -z` / `sftp` |
 | 脚本、文件、哈希、网络、精确 argv 进程执行 | 首选 `dropbear_qjs`，支持 CommonJS、ESM 与顶层 `await`，参数见下表 |
 | Linux/POSIX 工具链 | `dropbear_wsl`，例如 `{"args":["exec","--","git","status"]}` |
 | 专用 Windows Shell 命令 | `dropbear_exec`，传 `command`、可选 `cwd` 和 `shell`（`cmd` 或 `powershell`） |

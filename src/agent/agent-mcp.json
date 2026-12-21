@@ -20,6 +20,7 @@
     "dropbear_skill",
     "dropbear_sysinfo",
     "dropbear_qjs",
+    "dropbear_copyparty",
     "dropbear_wsl",
     "dropbear_cua_repl",
     "dropbear_rdp",

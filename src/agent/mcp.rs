@@ -196,6 +196,240 @@ fn dropbear_cua_tool_schema() -> Value {
         })
 }
 
+fn dropbear_copyparty_tool_schema() -> Value {
+    json!({
+        "name": "dropbear_copyparty",
+        "description": "[RECOMMENDED FILE TRANSFER] Manage the embedded Rust copyparty HTTP/1.1 + WebDAV + up2k resumable/deduplicated upload + streaming zip/tar + share-link server with built-in copyparty web UI. Actions: start (in-process by default, or detached=true to outlive MCP session), status, stop, scan, list_shares, create_share, delete_share, search, recent_uploads. Prefer copyparty over SCP/SFTP for file transfers, web browsing, resumable uploads, directory zips, and WebDAV mounts; fall back to scp -z / sftp only when no HTTP port is desired.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["start", "status", "stop", "scan", "list_shares", "create_share", "delete_share", "search", "recent_uploads"],
+                    "default": "status"
+                },
+                "bind": { "type": "string", "default": "127.0.0.1", "description": "Listen address for start (default 127.0.0.1; pass 0.0.0.0 for LAN)." },
+                "port": { "type": "integer", "minimum": 0, "maximum": 65535, "default": 3923, "description": "Listen port for start (0 selects an ephemeral port)." },
+                "dir": { "type": "string", "description": "Convenience directory mounted at '/' when 'volumes' is omitted." },
+                "volumes": { "type": "array", "items": { "type": "string" }, "description": "copyparty -v specs (e.g. ['C:\\\\Share::r,admin:rwmda.'])." },
+                "accounts": { "type": "array", "items": { "type": "string" }, "description": "copyparty -a specs (['user:pass'] or ['user:pbkdf2-sha256$...'])." },
+                "reuse_dropbear_account": { "type": "boolean", "default": false, "description": "Trust DropbearWin account.conf as admin user." },
+                "dropbear_data_dir": { "type": "string" },
+                "data_dir": { "type": "string", "description": "State directory for index.json, shares.json, and salt.txt." },
+                "config": { "type": "string", "description": "Path to copyparty-style INI config (-c)." },
+                "anon_perms": { "type": "string", "description": "Default anonymous perms when -v omits perms (default: r)." },
+                "enable_dav": { "type": "boolean", "default": true },
+                "dav_inf": { "type": "boolean", "default": false },
+                "enable_zip": { "type": "boolean", "default": true },
+                "enable_tarcmp": { "type": "boolean", "default": true },
+                "enable_del": { "type": "boolean", "default": true },
+                "enable_mv": { "type": "boolean", "default": true },
+                "enable_cp": { "type": "boolean", "default": true },
+                "enable_index": { "type": "boolean", "default": true },
+                "enable_dedup": { "type": "boolean", "default": true },
+                "enable_shares": { "type": "boolean", "default": true },
+                "shr_prefix": { "type": "string", "default": "/s" },
+                "shr_who": { "type": "string", "enum": ["auth", "a", "off"], "default": "auth" },
+                "dots": { "type": "boolean", "default": false },
+                "name": { "type": "string" },
+                "title": { "type": "string" },
+                "theme": { "type": "string" },
+                "lang": { "type": "string", "enum": ["eng", "chi"], "default": "eng" },
+                "localtime": { "type": "boolean", "default": false },
+                "txt_max": { "type": "integer", "minimum": 1 },
+                "max_upload": { "type": "integer", "minimum": 1 },
+                "max_conns": { "type": "integer", "minimum": 1 },
+                "quiet": { "type": "boolean", "default": true },
+                "detached": { "type": "boolean", "default": false, "description": "If true on start, spawn a detached child process that survives MCP disconnect." },
+                "args": { "type": "array", "items": { "type": "string" }, "description": "Optional raw CLI arguments overriding structured start flags." },
+                "share_key": { "type": "string", "description": "Share key for create_share (auto-generated if omitted) or delete_share." },
+                "paths": { "type": "array", "items": { "type": "string" }, "description": "Virtual paths for create_share (e.g. ['/dir/file.bin'] or ['/dir/'])." },
+                "perms": { "type": "string", "default": "rg", "description": "Permission flags for create_share (e.g. 'r', 'rg', 'rw')." },
+                "password": { "type": "string", "default": "", "description": "Optional password for create_share." },
+                "expires_minutes": { "type": "integer", "minimum": 0, "default": 0, "description": "Share expiry in minutes (0 = never)." },
+                "query": { "type": "string", "description": "Search query for action='search' (supports ext:, sz>, sz<)." },
+                "filter": { "type": "string", "description": "Substring filter for action='recent_uploads'." },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 }
+            },
+            "additionalProperties": false
+        }
+    })
+}
+
+fn call_copyparty_tool(cp: &mut crate::copyparty::ManagedCopyparty, args: &Value) -> Value {
+    if !args.is_object() {
+        return tool_text("dropbear_copyparty arguments must be an object".to_string(), true);
+    }
+    let action = args.get("action").and_then(Value::as_str).unwrap_or("status");
+    let res = match action {
+        "status" => Ok(cp.status_json()),
+        "stop" => Ok(cp.stop()),
+        "scan" => cp.scan(),
+        "list_shares" => cp.list_shares(),
+        "create_share" => {
+            let key = args.get("share_key").and_then(Value::as_str);
+            let paths: Vec<String> = args
+                .get("paths")
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            let perms = args.get("perms").and_then(Value::as_str).unwrap_or("rg");
+            let pw = args.get("password").and_then(Value::as_str).unwrap_or("");
+            let exp = args.get("expires_minutes").and_then(Value::as_u64).unwrap_or(0);
+            cp.create_share(key, &paths, perms, pw, exp)
+        }
+        "delete_share" => {
+            let Some(key) = args.get("share_key").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+                return tool_text("missing required 'share_key' for delete_share".to_string(), true);
+            };
+            cp.delete_share(key.trim())
+        }
+        "search" => {
+            let query = args.get("query").and_then(Value::as_str).unwrap_or("");
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
+            cp.search(query, limit)
+        }
+        "recent_uploads" => {
+            let filter = args.get("filter").and_then(Value::as_str).unwrap_or("");
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
+            cp.recent_uploads(filter, limit)
+        }
+        "start" => {
+            let detached = args.get("detached").and_then(Value::as_bool).unwrap_or(false);
+            let cli_args = match build_copyparty_cli_args(args) {
+                Ok(a) => a,
+                Err(e) => return tool_text(e, true),
+            };
+            let cfg = match crate::copyparty::config::parse_args(&cli_args) {
+                Ok(c) => c,
+                Err(e) => return tool_text(e, true),
+            };
+            if detached {
+                let vol_strs: Vec<String> = cfg
+                    .volumes
+                    .iter()
+                    .map(|v| {
+                        let mp = if v.vpath.is_empty() { "/".to_string() } else { format!("/{}/", v.vpath) };
+                        format!("{mp} -> {}", v.real_path.display())
+                    })
+                    .collect();
+                cp.start_detached(&cli_args, &cfg.bind_addr, cfg.port, cfg.data_dir, vol_strs)
+            } else {
+                cp.start_in_process(cfg)
+            }
+        }
+        other => Err(format!("unknown dropbear_copyparty action '{other}'")),
+    };
+    match res {
+        Ok(val) => tool_text(val.to_string(), false),
+        Err(e) => tool_text(e, true),
+    }
+}
+
+fn build_copyparty_cli_args(args: &Value) -> Result<Vec<String>, String> {
+    if let Some(raw) = args.get("args") {
+        let arr = raw.as_array().ok_or("'args' must be an array of strings")?;
+        let mut out = Vec::with_capacity(arr.len());
+        for item in arr {
+            let s = item.as_str().ok_or("each item in 'args' must be a string")?;
+            out.push(s.to_string());
+        }
+        return Ok(out);
+    }
+
+    let mut out = Vec::new();
+    let bind = args.get("bind").and_then(Value::as_str).unwrap_or("127.0.0.1");
+    out.push("-i".to_string());
+    out.push(bind.to_string());
+
+    let port = args.get("port").and_then(Value::as_u64).unwrap_or(u64::from(crate::copyparty::config::DEFAULT_PORT));
+    if port > u64::from(u16::MAX) {
+        return Err(format!("invalid port {port}"));
+    }
+    out.push("-p".to_string());
+    out.push(port.to_string());
+
+    if let Some(cfg_path) = args.get("config").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+        out.push("-c".to_string());
+        out.push(cfg_path.trim().to_string());
+    }
+    if let Some(accts) = args.get("accounts").and_then(Value::as_array) {
+        for a in accts {
+            let s = a.as_str().ok_or("each item in 'accounts' must be a string")?;
+            out.push("-a".to_string());
+            out.push(s.to_string());
+        }
+    }
+    if args.get("reuse_dropbear_account").and_then(Value::as_bool).unwrap_or(false) {
+        out.push("--reuse-dropbear-account".to_string());
+    }
+    for (field, flag) in [
+        ("dropbear_data_dir", "--dropbear-data-dir"),
+        ("data_dir", "--data-dir"),
+        ("anon_perms", "--anon-perms"),
+        ("shr_prefix", "--shr"),
+        ("shr_who", "--shr-who"),
+        ("name", "--name"),
+        ("title", "--title"),
+        ("theme", "--theme"),
+        ("lang", "--lang"),
+    ] {
+        if let Some(v) = args.get(field).and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+            out.push(flag.to_string());
+            out.push(v.trim().to_string());
+        }
+    }
+    let has_vols = args.get("volumes").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    if has_vols {
+        for v in args["volumes"].as_array().unwrap() {
+            let s = v.as_str().ok_or("each item in 'volumes' must be a string")?;
+            out.push("-v".to_string());
+            out.push(s.to_string());
+        }
+    } else if let Some(dir) = args.get("dir").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+        out.push("-v".to_string());
+        out.push(dir.trim().to_string());
+    }
+    for (field, neg_flag) in [
+        ("enable_dav", "--no-dav"),
+        ("enable_zip", "--no-zip"),
+        ("enable_tarcmp", "--no-tarcmp"),
+        ("enable_del", "--no-del"),
+        ("enable_mv", "--no-mv"),
+        ("enable_cp", "--no-cp"),
+        ("enable_index", "--no-index"),
+        ("enable_dedup", "--no-dedup"),
+        ("enable_shares", "--no-shr"),
+    ] {
+        if args.get(field).and_then(Value::as_bool) == Some(false) {
+            out.push(neg_flag.to_string());
+        }
+    }
+    for (field, pos_flag) in [
+        ("dav_inf", "--dav-inf"),
+        ("dots", "--dots"),
+        ("localtime", "--localtime"),
+    ] {
+        if args.get(field).and_then(Value::as_bool) == Some(true) {
+            out.push(pos_flag.to_string());
+        }
+    }
+    if args.get("quiet").and_then(Value::as_bool).unwrap_or(true) {
+        out.push("-q".to_string());
+    }
+    for (field, flag) in [
+        ("txt_max", "--txt-max"),
+        ("max_upload", "--max-upload"),
+        ("max_conns", "--max-conns"),
+    ] {
+        if let Some(n) = args.get(field).and_then(Value::as_u64) {
+            out.push(flag.to_string());
+            out.push(n.to_string());
+        }
+    }
+    Ok(out)
+}
+
 fn tools_schema() -> Value {
     json!([
         {
@@ -258,6 +492,7 @@ fn tools_schema() -> Value {
                 "additionalProperties": false
             }
         },
+        dropbear_copyparty_tool_schema(),
         {
             "name": "dropbear_wsl",
             "description": "[TIER 2 — SECONDARY] Second-choice Linux/POSIX execution via embedded wsl-bridge (e.g. ['status'], ['bash', '-lc', '...'], ['exec', '--', 'git', 'status']). Use when tasks require full POSIX toolchains (git, cargo/gcc, sshpass, complex POSIX pipelines, or Linux daemons).",
@@ -530,7 +765,14 @@ pub(crate) fn normalize_cua_mcp_args(args: &Value) -> Result<Value, String> {
     Ok(out)
 }
 
-fn call_tool_in(repl: &mut qjs::CuaRepl, name: &str, args: &Value, ssh_user: &str, port: u16) -> Value {
+fn call_tool_in(
+    repl: &mut qjs::CuaRepl,
+    cp: &mut crate::copyparty::ManagedCopyparty,
+    name: &str,
+    args: &Value,
+    ssh_user: &str,
+    port: u16,
+) -> Value {
     match name {
         "dropbear_context" => {
             let backend = crate::exec::shell_backend();
@@ -645,6 +887,7 @@ fn call_tool_in(repl: &mut qjs::CuaRepl, name: &str, args: &Value, ssh_user: &st
             }
         }
         "dropbear_qjs" => call_qjs_tool(args),
+        "dropbear_copyparty" => call_copyparty_tool(cp, args),
         "dropbear_cua_repl" => {
             let target = match (args.get("session_id"), args.get("user")) {
                 (None, None) => None,
@@ -867,7 +1110,13 @@ fn resource_request(id: Value, method: &str, params: &Value, host: Option<(&str,
     }
 }
 
-fn handle_request_in(repl: &mut qjs::CuaRepl, req: &Value, ssh_user: &str, port: u16) -> Option<Value> {
+fn handle_request_in(
+    repl: &mut qjs::CuaRepl,
+    cp: &mut crate::copyparty::ManagedCopyparty,
+    req: &Value,
+    ssh_user: &str,
+    port: u16,
+) -> Option<Value> {
     let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
     let id = req.get("id").cloned();
 
@@ -892,7 +1141,7 @@ fn handle_request_in(repl: &mut qjs::CuaRepl, req: &Value, ssh_user: &str, port:
                     "name": "dropbear-win",
                     "version": agent::SERVER_VERSION
                 },
-                "instructions": "Read dropbear://index or call dropbear_skill with target 'index', then fetch just the relevant topic. Check dropbear_context for the live Windows user and session. Prefer dropbear_qjs for files and processes, dropbear_wsl for Linux tools and dropbear_exec for Windows shell features. See dropbear://skill/cua for desktop tasks."
+                "instructions": "Read dropbear://index or call dropbear_skill with target 'index', then fetch just the relevant topic. Check dropbear_context for the live Windows user and session. Prefer dropbear_copyparty (embedded HTTP/WebDAV/up2k/zip) for file transfers, dropbear_qjs for files and processes, dropbear_wsl for Linux tools and dropbear_exec for Windows shell features. See dropbear://skill/transfer and dropbear://skill/cua."
             }),
         ),
         "ping" => ok_rpc(id, json!({})),
@@ -900,7 +1149,7 @@ fn handle_request_in(repl: &mut qjs::CuaRepl, req: &Value, ssh_user: &str, port:
         "tools/call" => {
             let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            ok_rpc(id, call_tool_in(repl, name, &args, ssh_user, port))
+            ok_rpc(id, call_tool_in(repl, cp, name, &args, ssh_user, port))
         }
         "resources/list" | "resources/read" | "resources/templates/list" =>
             resource_request(id, method, &params, Some((ssh_user, port))),
@@ -949,6 +1198,7 @@ pub fn serve_stdio<R: BufRead, W: Write>(
     port: u16,
 ) -> io::Result<()> {
     let mut repl = qjs::CuaRepl::default();
+    let mut cp = crate::copyparty::ManagedCopyparty::default();
     while let Some((raw, framing)) = read_message(reader)? {
         let req: Value = match serde_json::from_str(&raw) {
             Ok(v) => v,
@@ -958,7 +1208,7 @@ pub fn serve_stdio<R: BufRead, W: Write>(
                 continue;
             }
         };
-        if let Some(resp) = handle_request_in(&mut repl, &req, ssh_user, port) {
+        if let Some(resp) = handle_request_in(&mut repl, &mut cp, &req, ssh_user, port) {
             write_message(writer, &resp, framing)?;
         }
     }
@@ -1241,7 +1491,7 @@ mod tests {
         assert_eq!(norm["browserId"], "chrome-1");
         assert_eq!(norm["from"], json!([120, 240]));
         assert_eq!(norm["to"], json!([-10, 80]));
-        let tpl_resp = handle_request_in(&mut qjs::CuaRepl::default(), &json!({"jsonrpc":"2.0","id":99,"method":"resources/templates/list"}), "tester", 22222).unwrap();
+        let tpl_resp = handle_request_in(&mut qjs::CuaRepl::default(), &mut crate::copyparty::ManagedCopyparty::default(), &json!({"jsonrpc":"2.0","id":99,"method":"resources/templates/list"}), "tester", 22222).unwrap();
         assert_eq!(tpl_resp["result"]["resourceTemplates"], json!([]));
         assert_eq!(resolve_cua_target_session_ids((Some(7), None)), Some(vec![7]));
         assert_eq!(resolve_cua_target_session_ids((None, Some("WIN10\\__no_such_user__".to_string()))), Some(Vec::<u32>::new()));
@@ -1276,7 +1526,7 @@ mod tests {
 
     #[test]
     fn test_mcp_qjs_module_options_and_env_validation() {
-        let result = call_tool_in(&mut qjs::CuaRepl::default(), "dropbear_qjs", &json!({
+        let result = call_tool_in(&mut qjs::CuaRepl::default(), &mut crate::copyparty::ManagedCopyparty::default(), "dropbear_qjs", &json!({
             "code": "import {sprintf} from 'qjs:std'; await new Promise(r => setTimeout(r, 1)); print(sprintf('%s:%s', env.get('DBW_MCP_M5'), typeof bjson));",
             "module": true,
             "std": true,
@@ -1288,7 +1538,7 @@ mod tests {
         let output: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(output, json!({"stdout": "from-mcp:object\n", "stderr": "", "exit_code": 0}));
 
-        let classic = call_tool_in(&mut qjs::CuaRepl::default(), "dropbear_qjs", &json!({
+        let classic = call_tool_in(&mut qjs::CuaRepl::default(), &mut crate::copyparty::ManagedCopyparty::default(), "dropbear_qjs", &json!({
             "expr": "this === globalThis",
             "module": true,
             "script": true,
@@ -1298,12 +1548,12 @@ mod tests {
         assert_eq!(output["stdout"].as_str().unwrap().trim(), "true");
 
         for env in [json!({"DBW_MCP_M5": 42}), json!([])] {
-            let result = call_tool_in(&mut qjs::CuaRepl::default(), "dropbear_qjs", &json!({"expr": "42", "env": env}), "tester", 22222);
+            let result = call_tool_in(&mut qjs::CuaRepl::default(), &mut crate::copyparty::ManagedCopyparty::default(), "dropbear_qjs", &json!({"expr": "42", "env": env}), "tester", 22222);
             assert_eq!(result["isError"], true, "{result}");
             assert!(result["content"][0]["text"].as_str().unwrap().contains("env"));
         }
 
-        let invalid = call_tool_in(&mut qjs::CuaRepl::default(), "dropbear_qjs", &json!({"expr": "42", "memory_limit": "2T"}), "tester", 22222);
+        let invalid = call_tool_in(&mut qjs::CuaRepl::default(), &mut crate::copyparty::ManagedCopyparty::default(), "dropbear_qjs", &json!({"expr": "42", "memory_limit": "2T"}), "tester", 22222);
         assert_eq!(invalid["isError"], true, "{invalid}");
     }
 
@@ -1371,6 +1621,128 @@ mod tests {
         assert_eq!(content[1]["mimeType"], "image/jpeg");
         assert_eq!(content[1]["data"], "/9j/4AAQSkZJRg==");
     }
+
+    #[test]
+    fn test_mcp_copyparty_lifecycle_and_http() {
+        use std::io::{Read, Write};
+        use std::net::TcpStream;
+
+        fn call_cp(cp: &mut crate::copyparty::ManagedCopyparty, args: Value) -> (bool, Value) {
+            let mut repl = qjs::CuaRepl::default();
+            let res = call_tool_in(&mut repl, cp, "dropbear_copyparty", &args, "tester", 22222);
+            let is_err = res["isError"].as_bool().unwrap_or(true);
+            let txt = res["content"][0]["text"].as_str().unwrap_or("");
+            let parsed = serde_json::from_str::<Value>(txt).unwrap_or_else(|_| Value::String(txt.to_string()));
+            (is_err, parsed)
+        }
+
+        fn http_raw(port: u16, req: &str) -> String {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+            s.write_all(req.as_bytes()).unwrap();
+            s.flush().unwrap();
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 4096];
+            let hdr_end = loop {
+                let n = s.read(&mut tmp).unwrap();
+                assert!(n > 0);
+                buf.extend_from_slice(&tmp[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+            };
+            let hdr = String::from_utf8_lossy(&buf[..hdr_end]).to_ascii_lowercase();
+            let cl = hdr.lines()
+                .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                .unwrap_or(0);
+            while buf.len() < hdr_end + cl {
+                let n = s.read(&mut tmp).unwrap();
+                if n == 0 { break; }
+                buf.extend_from_slice(&tmp[..n]);
+            }
+            String::from_utf8_lossy(&buf).into_owned()
+        }
+
+        let dir = std::env::temp_dir().join(format!("dbw-mcp-cp-{:016x}", rand::random::<u64>()));
+        let vol_dir = dir.join("files");
+        let state_dir = dir.join("state");
+        std::fs::create_dir_all(&vol_dir).unwrap();
+        std::fs::write(vol_dir.join("seed.txt"), b"from-seed").unwrap();
+
+        let mut cp = crate::copyparty::ManagedCopyparty::default();
+
+        let (err, st0) = call_cp(&mut cp, json!({ "action": "status" }));
+        assert!(!err && st0["running"] == false);
+
+        let (err, started) = call_cp(&mut cp, json!({
+            "action": "start",
+            "bind": "127.0.0.1",
+            "port": 0,
+            "volumes": [format!("{}:/:r,ops:rwmda.", vol_dir.display())],
+            "accounts": ["ops:pw123"],
+            "data_dir": state_dir.to_string_lossy(),
+        }));
+        assert!(!err, "{started}");
+        assert_eq!(started["running"], true);
+        assert_eq!(started["mode"], "in-process");
+        let port = started["port"].as_u64().unwrap() as u16;
+        assert!(port > 0);
+
+        // Starting twice must error cleanly.
+        let (err, _) = call_cp(&mut cp, json!({ "action": "start", "port": 0 }));
+        assert!(err);
+
+        // Real HTTP upload + MCP scan / search / recent_uploads
+        let ls = http_raw(port, "GET /?ls HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        assert!(ls.contains("seed.txt"), "{ls}");
+
+        let auth = "Basic b3BzOnB3MTIz"; // ops:pw123
+        let put = http_raw(port, &format!("PUT /mcp_put.txt HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: {auth}\r\nContent-Length: 7\r\nConnection: close\r\n\r\nvia-mcp"));
+        assert!(put.starts_with("HTTP/1.1 201"), "{put}");
+
+        let (err, scanned) = call_cp(&mut cp, json!({ "action": "scan" }));
+        assert!(!err && scanned["volumes"][0]["indexed"].as_u64().unwrap() >= 2, "{scanned}");
+
+        let (err, searched) = call_cp(&mut cp, json!({ "action": "search", "query": "mcp_put" }));
+        assert!(!err && searched["hits"].as_array().unwrap().len() == 1, "{searched}");
+
+        let (err, recent) = call_cp(&mut cp, json!({ "action": "recent_uploads", "filter": "mcp_put" }));
+        assert!(!err && recent["uploads"].as_array().unwrap().len() == 1, "{recent}");
+
+        // Share create / list / verify over HTTP / delete
+        let (err, created) = call_cp(&mut cp, json!({
+            "action": "create_share",
+            "share_key": "mcpshr",
+            "paths": ["/mcp_put.txt"],
+            "perms": "rg",
+            "password": "key42",
+            "expires_minutes": 30
+        }));
+        assert!(!err, "{created}");
+        assert_eq!(created["key"], "mcpshr");
+        assert_eq!(created["has_password"], true);
+
+        let (err, listed) = call_cp(&mut cp, json!({ "action": "list_shares" }));
+        assert!(!err && listed["shares"].as_array().unwrap().len() == 1, "{listed}");
+
+        let locked = http_raw(port, "GET /s/mcpshr/mcp_put.txt HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        assert!(locked.starts_with("HTTP/1.1 401"), "{locked}");
+        let unlocked = http_raw(port, "GET /s/mcpshr/mcp_put.txt?pw=key42 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        assert!(unlocked.starts_with("HTTP/1.1 200") && unlocked.ends_with("via-mcp"), "{unlocked}");
+
+        let (err, _) = call_cp(&mut cp, json!({ "action": "delete_share" }));
+        assert!(err);
+        let (err, del_ok) = call_cp(&mut cp, json!({ "action": "delete_share", "share_key": "mcpshr" }));
+        assert!(!err && del_ok["deleted"] == "mcpshr", "{del_ok}");
+
+        let (err, stopped) = call_cp(&mut cp, json!({ "action": "stop" }));
+        assert!(!err && stopped["running"] == false && stopped["stopped_in_process"] == true);
+
+        let (err, st1) = call_cp(&mut cp, json!({ "action": "status" }));
+        assert!(!err && st1["running"] == false);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
@@ -1391,6 +1763,7 @@ mod discovery_tests {
             assert!(topics.iter().any(|t| t["tools"].as_array().unwrap().contains(tool)), "{tool}");
         }
         let mut repl = qjs::CuaRepl::default();
+        let mut cp = crate::copyparty::ManagedCopyparty::default();
         for (key, host) in [("resources", Some(("test", 22))), ("cua_repl_resources", None)] {
             let list = resource_request(json!(1), "resources/list", &Value::Null, host);
             let uris: Vec<_> = list["result"]["resources"].as_array().unwrap()
@@ -1401,7 +1774,7 @@ mod discovery_tests {
                 let text = response["result"]["contents"][0]["text"].as_str().unwrap();
                 assert_eq!(topic["bytes"], text.len());
                 assert_eq!(topic["sha256"], digest(text));
-                let result = call_tool_in(&mut repl, "dropbear_skill", &json!({"target":topic["id"]}), "test", 22);
+                let result = call_tool_in(&mut repl, &mut cp, "dropbear_skill", &json!({"target":topic["id"]}), "test", 22);
                 assert_eq!(result["content"][0]["text"], text);
             }
         }
@@ -1410,7 +1783,7 @@ mod discovery_tests {
     #[test]
     fn reject_invalid_topics_and_live_context_on_cua_endpoint() {
         for target in [json!("../host"), json!(42), Value::Null] {
-            let response = call_tool_in(&mut qjs::CuaRepl::default(), "dropbear_skill",
+            let response = call_tool_in(&mut qjs::CuaRepl::default(), &mut crate::copyparty::ManagedCopyparty::default(), "dropbear_skill",
                 &json!({"target":target}), "test", 22);
             assert_eq!(response["isError"], true);
         }

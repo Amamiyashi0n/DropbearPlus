@@ -4,6 +4,7 @@
 /target/
 /vendor/wsl-bridge/dist/
 /vendor/wsl-bridge/target/
+/vendor/copyparty/
 /release-notes.md
 /dropbear-win-data/
 

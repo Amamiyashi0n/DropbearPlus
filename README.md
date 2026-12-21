@@ -83,10 +83,14 @@
 
 ### 3. 连接与常用内置命令
 
-SFTP 和 SCP 的默认传输目录可通过 `__dropbear_win_probe__` 的 `sftp_default_dir` 查询。服务优先使用已登录用户的临时目录，其次是内置管理员的临时目录。最后回退到 `<exe_dir>\temp`，该目录会在启动和退出时清理。需要持久保存的文件请指定绝对路径。
+文件传输**推荐优先使用内嵌 Rust `copyparty`**（`copyparty` / `--copyparty` / MCP `dropbear_copyparty`），提供原版 Web 前端、`up2k` 断点续传与 SHA-512 去重、WebDAV 挂载、流式 ZIP/TAR 下载和带密码分享链接；不便开 HTTP 端口或受限 SSH 链路下回退至 `scp -z` / `scp -O -C` 或 SFTP v3。SFTP 和 SCP 的默认传输目录可通过 `__dropbear_win_probe__` 的 `sftp_default_dir` 查询。服务优先使用已登录用户的临时目录，其次是内置管理员的临时目录。最后回退到 `<exe_dir>\temp`，该目录会在启动和退出时清理。需要持久保存的文件请指定绝对路径。
 
 ```sh
-# 基础命令执行与 SFTP v3 文件传输
+# 推荐：内嵌 copyparty HTTP/WebDAV/up2k 文件传输
+dropbear-win-x64.exe --copyparty -p 3923 -a ops:<password> -v "C:\Share::r,ops:rwmda."
+dropbear-win-x64.exe --copyparty --reuse-dropbear-account -v "C:\Share::r"
+
+# 回退：基础命令执行与 SFTP v3 / SCP 文件传输
 ssh user@windows-host whoami
 sftp user@windows-host
 

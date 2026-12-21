@@ -1,6 +1,6 @@
 use dropbear_win::{
-    account, agent, cua, cua_overlay, exec, hot_upgrade, mcp, qjs, qjs_io, rdp, screenshot, server,
-    service, win_runas, wsl,
+    account, agent, copyparty, cua, cua_overlay, exec, hot_upgrade, mcp, qjs, qjs_io, rdp,
+    screenshot, server, service, win_runas, wsl,
 };
 use account::AccountStore;
 use std::env;
@@ -41,6 +41,7 @@ Options:\n\
   --desktop-launch [opts] <cmd>  Launch program in interactive desktop user session\n\
   --wsl-bridge [args...]         Run embedded wsl-bridge (supports --extract / --install-shims)\n\
   --qjs [args...]                Run embedded QuickJS-NG script engine (-e/-p/<file>/-)\n\
+  --copyparty [args...]          Run embedded Rust copyparty HTTP/WebDAV/up2k file server\n\
   --default-user-session <mode>  Default exec token policy (system | match-ssh-user | auto | active | <user>)\n\
   --cleanup-codex-config         Idempotently unwrap recursive cua-amiya-helper notify bloat in .codex/config.toml\n\
   --dropbear-win-probe           Print Agent probe JSON and exit\n\
@@ -62,7 +63,7 @@ fn invoked_shim_stem() -> Option<String> {
     let lower = base.to_ascii_lowercase();
     let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
     match stem {
-        "runas-user" | "bg" | "qjs" | "cua" | "rdp" | "cua-mcp" | "cua-repl" | "screenshot" | "session-screenshot" => {
+        "runas-user" | "bg" | "qjs" | "cua" | "rdp" | "cua-mcp" | "cua-repl" | "screenshot" | "session-screenshot" | "copyparty" => {
             Some(stem.to_string())
         }
         _ => None,
@@ -76,6 +77,7 @@ fn main() {
             "runas-user" => win_runas::run_runas_cli_entry(&args, 1),
             "bg" => win_runas::run_bg_cli_entry(&args, 1),
             "qjs" => qjs::run_qjs_cli(&args),
+            "copyparty" => copyparty::run_copyparty_cli(&args),
             "cua" => cua::run_cua_cli(&args),
             "rdp" => rdp::run_rdp_cli(&args),
             "cua-mcp" | "cua-repl" => dropbear_win::cua_entry::run(&args),
@@ -179,6 +181,10 @@ fn main() {
             }
             "--qjs" => {
                 let code = qjs::run_qjs_cli(&args[i + 1..]);
+                process::exit(code);
+            }
+            "--copyparty" | "copyparty" => {
+                let code = copyparty::run_copyparty_cli(&args[i + 1..]);
                 process::exit(code);
             }
             "--qjs-exec-b64" => {
