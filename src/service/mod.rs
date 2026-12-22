@@ -380,6 +380,54 @@ pub fn prompt_text_for_state(state: ServiceInstallState, service_name: &str) -> 
     }
 }
 
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RegistrationState {
+    Intact,
+    DeletePending,
+    Deleted,
+    ReplacedByOther,
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScmPollOutcome {
+    Done,
+    Retry,
+    Conflict,
+}
+
+#[cfg(any(windows, test))]
+fn classify_create_error(err: u32) -> Result<ScmPollOutcome, u32> {
+    match err {
+        1072 /* ERROR_SERVICE_MARKED_FOR_DELETE */ => Ok(ScmPollOutcome::Retry),
+        1073 /* ERROR_SERVICE_EXISTS */ => Ok(ScmPollOutcome::Conflict),
+        other => Err(other),
+    }
+}
+
+#[cfg(any(windows, test))]
+fn classify_delete_poll_error(err: u32) -> Result<ScmPollOutcome, u32> {
+    match err {
+        1060 /* ERROR_SERVICE_DOES_NOT_EXIST */ => Ok(ScmPollOutcome::Done),
+        1072 /* ERROR_SERVICE_MARKED_FOR_DELETE */ => Ok(ScmPollOutcome::Retry),
+        other => Err(other),
+    }
+}
+
+#[cfg(any(windows, test))]
+fn classify_delete_poll_open(
+    observed_command: Option<&str>,
+    expected_command: &str,
+) -> ScmPollOutcome {
+    // OpenServiceW can keep returning the old registration until SCM finishes
+    // reaping it asynchronously after DeleteService + handle close.
+    match observed_command {
+        Some(cmd) if !cmd.eq_ignore_ascii_case(expected_command) => ScmPollOutcome::Conflict,
+        _ => ScmPollOutcome::Retry,
+    }
+}
+
 #[allow(dead_code)]
 pub fn default_install_dir() -> PathBuf {
     if let Ok(sd) = std::env::var("SystemDrive") {
@@ -637,7 +685,7 @@ mod win_scm {
     use windows_sys::Win32::Foundation::{
         CloseHandle, FreeLibrary, GetLastError, LocalFree, BOOL, ERROR_ACCESS_DENIED,
         ERROR_INVALID_PARAMETER, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_DOES_NOT_EXIST,
-        ERROR_SERVICE_MARKED_FOR_DELETE, ERROR_SERVICE_NOT_ACTIVE, HANDLE,
+        ERROR_SERVICE_EXISTS, ERROR_SERVICE_MARKED_FOR_DELETE, ERROR_SERVICE_NOT_ACTIVE, HANDLE,
         INVALID_HANDLE_VALUE, NO_ERROR, WAIT_OBJECT_0,
     };
     use windows_sys::Win32::Security::Authorization::{
@@ -1413,47 +1461,97 @@ mod win_scm {
         }
     }
 
-    fn create_managed_service(scm: SC_HANDLE, name: &[u16], command: &[u16]) -> Result<ServiceHandle, String> {
-        unsafe {
-            let svc = CreateServiceW(
-                scm, name.as_ptr(), to_wide(SERVICE_DISPLAY_NAME).as_ptr(), SERVICE_ALL_ACCESS,
-                SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
-                command.as_ptr(), std::ptr::null(), std::ptr::null_mut(), std::ptr::null(),
-                std::ptr::null(), std::ptr::null(),
-            );
-            if svc.is_null() {
-                Err(format!("CreateServiceW failed: error {}", GetLastError()))
-            } else {
-                Ok(ServiceHandle(svc))
+    fn create_managed_service_waiting(
+        scm: SC_HANDLE,
+        name: &[u16],
+        command: &[u16],
+        timeout: Duration,
+    ) -> Result<ServiceHandle, (u32, String)> {
+        let disp = to_wide(SERVICE_DISPLAY_NAME);
+        let deadline = Instant::now() + timeout;
+        loop {
+            unsafe {
+                let svc = CreateServiceW(
+                    scm, name.as_ptr(), disp.as_ptr(), SERVICE_ALL_ACCESS,
+                    SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
+                    command.as_ptr(), std::ptr::null(), std::ptr::null_mut(), std::ptr::null(),
+                    std::ptr::null(), std::ptr::null(),
+                );
+                if !svc.is_null() {
+                    return Ok(ServiceHandle(svc));
+                }
+                let err = GetLastError();
+                match classify_create_error(err) {
+                    Ok(ScmPollOutcome::Retry) if Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(150));
+                    }
+                    Ok(ScmPollOutcome::Retry) => {
+                        return Err((
+                            err,
+                            "Service still marked for deletion. Close Services and retry.".into(),
+                        ));
+                    }
+                    Ok(ScmPollOutcome::Conflict) => {
+                        return Err((
+                            err,
+                            "Another service acquired the service name during reinstall".into(),
+                        ));
+                    }
+                    Ok(ScmPollOutcome::Done) | Err(_) => {
+                        return Err((err, format!("CreateServiceW failed: error {err}")));
+                    }
+                }
             }
         }
     }
 
-    // DeleteService only marks the registration. SCM must release the name
-    // before CreateServiceW can register the replacement.
-    fn delete_registration(scm: SC_HANDLE, name: &[u16], svc: ServiceHandle) -> Result<(), String> {
+    // DeleteService only marks the registration. SCM releases the name
+    // asynchronously after the last handle closes, and OpenServiceW may still
+    // open that marked-for-delete registration during the grace window.
+    fn delete_registration(
+        scm: SC_HANDLE,
+        name: &[u16],
+        svc: ServiceHandle,
+        expected_command: &str,
+    ) -> Result<(), (u32, String)> {
         unsafe {
-            if DeleteService(svc.0) == 0 {
-                return Err(format!("DeleteService failed: error {}", GetLastError()));
+            let ok = DeleteService(svc.0);
+            let del_err = if ok == 0 { GetLastError() } else { NO_ERROR };
+            if ok == 0 && del_err != ERROR_SERVICE_MARKED_FOR_DELETE {
+                return Err((del_err, format!("DeleteService failed: error {del_err}")));
             }
             drop(svc);
             let deadline = Instant::now() + Duration::from_secs(15);
             loop {
                 let pending = OpenServiceW(scm, name.as_ptr(), SERVICE_QUERY_CONFIG);
-                if pending.is_null() {
-                    match GetLastError() {
-                        ERROR_SERVICE_DOES_NOT_EXIST => return Ok(()),
-                        ERROR_SERVICE_MARKED_FOR_DELETE => {}
-                        e => return Err(format!("Could not check service deletion: error {e}")),
-                    }
+                let outcome = if pending.is_null() {
+                    let err = GetLastError();
+                    classify_delete_poll_error(err)
+                        .map_err(|e| (e, format!("Could not check service deletion: error {e}")))?
                 } else {
+                    let observed = query_service_command(pending);
                     CloseServiceHandle(pending);
-                    return Err("Another service acquired the service name during reinstall".into());
+                    classify_delete_poll_open(observed.as_deref(), expected_command)
+                };
+                match outcome {
+                    ScmPollOutcome::Done => return Ok(()),
+                    ScmPollOutcome::Conflict => {
+                        return Err((
+                            ERROR_SERVICE_EXISTS,
+                            "Another service acquired the service name during reinstall".into(),
+                        ));
+                    }
+                    ScmPollOutcome::Retry => {
+                        if Instant::now() >= deadline {
+                            return Err((
+                                ERROR_SERVICE_MARKED_FOR_DELETE,
+                                "Service still marked for deletion. Close Services and retry."
+                                    .into(),
+                            ));
+                        }
+                        std::thread::sleep(Duration::from_millis(150));
+                    }
                 }
-                if Instant::now() >= deadline {
-                    return Err("Service still marked for deletion. Close Services and retry.".into());
-                }
-                std::thread::sleep(Duration::from_millis(150));
             }
         }
     }
@@ -1602,7 +1700,7 @@ mod win_scm {
         let had_marker = marker_path.is_file();
 
         let mut previous = None;
-        let mut unregistered = false;
+        let mut reg_state = RegistrationState::Intact;
         let mut was_running = false;
         startup::note("Opening Windows Service Control Manager...");
         let scm_result: Result<(), String> = (|| unsafe {
@@ -1684,10 +1782,17 @@ mod win_scm {
             })();
             prepare_files.map_err(|e| format!("Prepare {}: {e}", install_dir.display()))?;
             if reinstall {
-                delete_registration(manager.0, &name_w, existing.take().ok_or("Missing old service")?)?;
-                unregistered = true;
+                let old_svc = existing.take().ok_or("Missing old service")?;
+                let ok = DeleteService(old_svc.0);
+                let del_err = if ok == 0 { GetLastError() } else { NO_ERROR };
+                if ok == 0 && del_err != ERROR_SERVICE_MARKED_FOR_DELETE {
+                    return Err(format!("DeleteService failed: error {del_err}"));
+                }
+                reg_state = RegistrationState::DeletePending;
+                drop(old_svc);
             }
-            let command = to_wide(&build_service_binary_path(&installed_exe, opts));
+            let command_str = build_service_binary_path(&installed_exe, opts);
+            let command = to_wide(&command_str);
             startup::note(format_args!("Registering automatic service {}...", opts.service_name));
             let new_registration = existing.is_none();
             let svc = if let Some(service) = existing {
@@ -1700,7 +1805,25 @@ mod win_scm {
                 }
                 service
             } else {
-                create_managed_service(manager.0, &name_w, &command)?
+                match create_managed_service_waiting(
+                    manager.0,
+                    &name_w,
+                    &command,
+                    Duration::from_secs(15),
+                ) {
+                    Ok(service) => {
+                        if reinstall {
+                            reg_state = RegistrationState::Deleted;
+                        }
+                        service
+                    }
+                    Err((err, msg)) => {
+                        if reinstall && err == ERROR_SERVICE_EXISTS {
+                            reg_state = RegistrationState::ReplacedByOther;
+                        }
+                        return Err(msg);
+                    }
+                }
             };
             startup::note("Starting service. Waiting for TCP bind and SSH worker...");
             let log_offset = fs::metadata(target_data_dir.join("service.log")).map_or(0, |m| m.len());
@@ -1714,8 +1837,29 @@ mod win_scm {
             if let Err(e) = started {
                 startup::note(format_args!("Service startup failed: {e}. Rolling back..."));
                 if new_registration {
-                    stop_service_for_replacement(svc.0, &opts.service_name)?;
-                    delete_registration(manager.0, &name_w, svc)?;
+                    if let Err(stop_err) = stop_service_for_replacement(svc.0, &opts.service_name) {
+                        if reinstall {
+                            reg_state = RegistrationState::ReplacedByOther;
+                        }
+                        return Err(format!("{e}. Cleanup stop failed: {stop_err}"));
+                    }
+                    match delete_registration(manager.0, &name_w, svc, &command_str) {
+                        Ok(()) => {
+                            if reinstall {
+                                reg_state = RegistrationState::Deleted;
+                            }
+                        }
+                        Err((err, msg)) => {
+                            if reinstall {
+                                reg_state = if err == ERROR_SERVICE_EXISTS {
+                                    RegistrationState::ReplacedByOther
+                                } else {
+                                    RegistrationState::DeletePending
+                                };
+                            }
+                            return Err(format!("{e}. Cleanup failed: {msg}"));
+                        }
+                    }
                 }
                 return Err(e);
             }
@@ -1745,14 +1889,68 @@ mod win_scm {
                         return Err(format!("OpenSCManagerW failed: {}", GetLastError()));
                     }
                     let manager = ServiceHandle(scm);
-                    let old_svc = if unregistered {
-                        create_managed_service(manager.0, &name_w, &to_wide(&old))?
-                    } else {
-                        let handle = OpenServiceW(manager.0, name_w.as_ptr(), SERVICE_ALL_ACCESS);
-                        if handle.is_null() {
-                            return Err(format!("OpenServiceW failed: {}", GetLastError()));
+                    let old_svc = match reg_state {
+                        RegistrationState::Intact => {
+                            let handle = OpenServiceW(manager.0, name_w.as_ptr(), SERVICE_ALL_ACCESS);
+                            if handle.is_null() {
+                                let err = GetLastError();
+                                if err == ERROR_SERVICE_DOES_NOT_EXIST {
+                                    create_managed_service_waiting(
+                                        manager.0,
+                                        &name_w,
+                                        &to_wide(&old),
+                                        Duration::from_secs(15),
+                                    )
+                                    .map_err(|(_, msg)| msg)?
+                                } else {
+                                    return Err(format!("OpenServiceW failed: {err}"));
+                                }
+                            } else {
+                                ServiceHandle(handle)
+                            }
                         }
-                        ServiceHandle(handle)
+                        RegistrationState::Deleted => create_managed_service_waiting(
+                            manager.0,
+                            &name_w,
+                            &to_wide(&old),
+                            Duration::from_secs(15),
+                        )
+                        .map_err(|(_, msg)| msg)?,
+                        RegistrationState::DeletePending => {
+                            let pending = OpenServiceW(manager.0, name_w.as_ptr(), SERVICE_QUERY_CONFIG);
+                            if pending.is_null() {
+                                let err = GetLastError();
+                                match classify_delete_poll_error(err) {
+                                    Ok(ScmPollOutcome::Done | ScmPollOutcome::Retry) => {
+                                        create_managed_service_waiting(
+                                            manager.0,
+                                            &name_w,
+                                            &to_wide(&old),
+                                            Duration::from_secs(5),
+                                        )
+                                        .map_err(|(_, msg)| msg)?
+                                    }
+                                    Ok(ScmPollOutcome::Conflict) | Err(_) => {
+                                        return Err(format!("OpenServiceW failed: {err}"));
+                                    }
+                                }
+                            } else {
+                                let observed = query_service_command(pending);
+                                CloseServiceHandle(pending);
+                                return match classify_delete_poll_open(observed.as_deref(), &old) {
+                                    ScmPollOutcome::Conflict => {
+                                        Err("Another service holds the service name; left untouched.".into())
+                                    }
+                                    ScmPollOutcome::Retry | ScmPollOutcome::Done => Err(
+                                        "Previous service is still marked for deletion; close Services and retry."
+                                            .into(),
+                                    ),
+                                };
+                            }
+                        }
+                        RegistrationState::ReplacedByOther => {
+                            return Err("Existing replacement service was left untouched.".into());
+                        }
                     };
                     if was_running {
                         start_registered(old_svc.0)?;
@@ -2160,5 +2358,31 @@ mod tests {
         let actual = doc["notify"].as_array().unwrap().iter()
             .map(|item| item.as_str().unwrap()).collect::<Vec<_>>();
         assert_eq!(actual, user_hook);
+    }
+
+    #[test]
+    fn test_scm_delete_and_create_race_classifiers() {
+        assert_eq!(classify_create_error(1072), Ok(ScmPollOutcome::Retry));
+        assert_eq!(classify_create_error(1073), Ok(ScmPollOutcome::Conflict));
+        assert_eq!(classify_create_error(5), Err(5));
+
+        assert_eq!(classify_delete_poll_error(1060), Ok(ScmPollOutcome::Done));
+        assert_eq!(classify_delete_poll_error(1072), Ok(ScmPollOutcome::Retry));
+        assert_eq!(classify_delete_poll_error(5), Err(5));
+
+        let expected = r#""C:\Program Files\DropbearWin\dropbear-win-x64.exe" "--service" "DropbearWin""#;
+        assert_eq!(
+            classify_delete_poll_open(Some(expected), expected),
+            ScmPollOutcome::Retry
+        );
+        assert_eq!(
+            classify_delete_poll_open(Some(&expected.to_ascii_lowercase()), expected),
+            ScmPollOutcome::Retry
+        );
+        assert_eq!(classify_delete_poll_open(None, expected), ScmPollOutcome::Retry);
+        assert_eq!(
+            classify_delete_poll_open(Some(r#""C:\Other\svc.exe""#), expected),
+            ScmPollOutcome::Conflict
+        );
     }
 }
