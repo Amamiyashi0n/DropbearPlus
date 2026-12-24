@@ -24,50 +24,51 @@ jobs:
       - name: Cross-compile DropbearPlus (Linux x64/arm64 + Windows x64/x86 + wsl-bridge) in Debian trixie
         run: |
           set +e
-          docker run --rm \
+          docker run --rm -i \
             -v "${GITHUB_WORKSPACE}:/work" \
             -w /work \
             debian:trixie \
-            bash -euo pipefail -c '
-              export DEBIAN_FRONTEND=noninteractive
-              apt-get update -qq
-              apt-get install -y -qq --no-install-recommends \
-                build-essential musl-tools python3 ca-certificates curl file git xz-utils \
-                gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
-                gcc-mingw-w64-i686 binutils-mingw-w64-i686 \
-                clang libclang-dev
-              echo "=== [ci] Installing Bootlin aarch64-linux-musl toolchain (2026.08) ==="
-              mkdir -p /opt/sdk/aarch64-linux-musl
-              curl -fsSL --connect-timeout 15 --max-time 180 --retry 3 \
-                "https://toolchains.bootlin.com/downloads/releases/toolchains/aarch64/tarballs/aarch64--musl--stable-2026.08-1.tar.xz" \
-                -o /tmp/aarch64-musl.tar.xz
-              echo "b388c480a48e8e9f9b99e3d14e69219c4d61e5a2424a82faecb88a015b781a60  /tmp/aarch64-musl.tar.xz" | sha256sum -c -
-              tar -xJf /tmp/aarch64-musl.tar.xz --strip-components=1 -C /opt/sdk/aarch64-linux-musl
-              rm -f /tmp/aarch64-musl.tar.xz
-              if [[ -x /opt/sdk/aarch64-linux-musl/relocate-sdk.sh ]]; then
-                (cd /opt/sdk/aarch64-linux-musl && ./relocate-sdk.sh)
-              fi
-              printf '#!/bin/sh\nexec "$(dirname "$0")/aarch64-buildroot-linux-musl-gcc" "$@"\n' > /opt/sdk/aarch64-linux-musl/bin/aarch64-linux-musl-gcc
-              printf '#!/bin/sh\nexec "$(dirname "$0")/aarch64-buildroot-linux-musl-ar" "$@"\n' > /opt/sdk/aarch64-linux-musl/bin/aarch64-linux-musl-ar
-              printf '#!/bin/sh\nexec "$(dirname "$0")/aarch64-buildroot-linux-musl-ranlib" "$@"\n' > /opt/sdk/aarch64-linux-musl/bin/aarch64-linux-musl-ranlib
-              chmod 0755 /opt/sdk/aarch64-linux-musl/bin/aarch64-linux-musl-gcc \
-                /opt/sdk/aarch64-linux-musl/bin/aarch64-linux-musl-ar \
-                /opt/sdk/aarch64-linux-musl/bin/aarch64-linux-musl-ranlib
-              /opt/sdk/aarch64-linux-musl/bin/aarch64-linux-musl-gcc --version | head -n 1
-              printf '#include <stdio.h>\n#include <stdint.h>\nint x = 0;\n' | /opt/sdk/aarch64-linux-musl/bin/aarch64-linux-musl-gcc -x c -E - >/dev/null
-              echo "=== [ci] Installing Rust toolchain and cross targets ==="
-              git config --global --add safe.directory /work
-              curl -fsSL --connect-timeout 15 --max-time 120 --retry 3 https://sh.rustup.rs -o /tmp/rustup-init.sh
-              sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain stable \
-                --target x86_64-unknown-linux-musl \
-                --target aarch64-unknown-linux-musl \
-                --target x86_64-pc-windows-gnu \
-                --target i686-pc-windows-gnu
-              export PATH="/root/.cargo/bin:${PATH}"
-              export DROPBEAR_PLUS_BUILD_ROOT=/tmp/dropbear-plus-build
-              bash scripts/build.sh --check-env --target all
-              bash scripts/build.sh --test --target all --jobs "$(nproc)"
-            ' 2>&1 | tee /tmp/ci-build.log
+            bash -euo pipefail <<'EOS' 2>&1 | tee /tmp/ci-build.log
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            build-essential musl-tools python3 ca-certificates curl file git xz-utils \
+            gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
+            gcc-mingw-w64-i686 binutils-mingw-w64-i686 \
+            clang libclang-dev
+          echo "=== [ci] Installing Bootlin aarch64-linux-musl toolchain (2026.08) ==="
+          mkdir -p /opt/sdk/aarch64-linux-musl
+          curl -fsSL --connect-timeout 15 --max-time 180 --retry 3 \
+            "https://toolchains.bootlin.com/downloads/releases/toolchains/aarch64/tarballs/aarch64--musl--stable-2026.08-1.tar.xz" \
+            -o /tmp/aarch64-musl.tar.xz
+          echo "b388c480a48e8e9f9b99e3d14e69219c4d61e5a2424a82faecb88a015b781a60  /tmp/aarch64-musl.tar.xz" | sha256sum -c -
+          tar -xJf /tmp/aarch64-musl.tar.xz --strip-components=1 -C /opt/sdk/aarch64-linux-musl
+          rm -f /tmp/aarch64-musl.tar.xz
+          if [[ -x /opt/sdk/aarch64-linux-musl/relocate-sdk.sh ]]; then
+            (cd /opt/sdk/aarch64-linux-musl && ./relocate-sdk.sh)
+          fi
+          for tool in gcc ar ranlib; do
+            cat > "/opt/sdk/aarch64-linux-musl/bin/aarch64-linux-musl-${tool}" <<SHIM
+          #!/bin/sh
+          exec "\$(dirname "\$0")/aarch64-buildroot-linux-musl-${tool}" "\$@"
+          SHIM
+            chmod 0755 "/opt/sdk/aarch64-linux-musl/bin/aarch64-linux-musl-${tool}"
+          done
+          /opt/sdk/aarch64-linux-musl/bin/aarch64-linux-musl-gcc --version | head -n 1
+          printf '#include <stdio.h>\n#include <stdint.h>\nint x = 0;\n' | /opt/sdk/aarch64-linux-musl/bin/aarch64-linux-musl-gcc -x c -E - >/dev/null
+          echo "=== [ci] Installing Rust toolchain and cross targets ==="
+          git config --global --add safe.directory /work
+          curl -fsSL --connect-timeout 15 --max-time 120 --retry 3 https://sh.rustup.rs -o /tmp/rustup-init.sh
+          sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain stable \
+            --target x86_64-unknown-linux-musl \
+            --target aarch64-unknown-linux-musl \
+            --target x86_64-pc-windows-gnu \
+            --target i686-pc-windows-gnu
+          export PATH="/root/.cargo/bin:${PATH}"
+          export DROPBEAR_PLUS_BUILD_ROOT=/tmp/dropbear-plus-build
+          bash scripts/build.sh --check-env --target all
+          bash scripts/build.sh --test --target all --jobs "$(nproc)"
+          EOS
           rc=${PIPESTATUS[0]}
           set -e
           if [[ "$rc" -ne 0 ]]; then
