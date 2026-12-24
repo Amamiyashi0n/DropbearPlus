@@ -1,6 +1,8 @@
-# Windows 服务与升级
+# Windows 服务与热升级
 
-`DropbearWin` 可以前台运行，也可以由 Windows SCM 作为服务运行。SSH 账号独立于 Windows 账号，服务默认以 LocalSystem 身份执行。用 `__dropbear_win_probe__` 核对实际 Windows 身份。
+`DropbearPlus` 在 Windows 上可以前台运行，也可以由 Windows SCM 作为服务运行（默认服务名 `DropbearPlus`，安装目录 `C:\Program Files\DropbearPlus`，数据目录 `C:\ProgramData\DropbearPlus`）。SSH 账号独立于 Windows 账号，服务默认以 LocalSystem 身份执行。用 `__dropbear_plus_probe__` 核对实际 Windows 身份。
+
+Linux 端的 `systemd` 服务与 `SCM_RIGHTS` 热升级请见 [linux-service.md](linux-service.md)。
 
 ## 双击启动与故障排查
 
@@ -17,11 +19,11 @@
 在管理员 PowerShell 中运行：
 
 ```powershell
-.\dropbear-win-x64.exe --install-autostart
+.\dropbear-plus-windows-x64.exe --install-autostart
 # 也可分开指定地址与端口
-.\dropbear-win-x64.exe --install-autostart --bind 127.0.0.1 --port 22222
-sc.exe qc DropbearWin
-sc.exe query DropbearWin
+.\dropbear-plus-windows-x64.exe --install-autostart --bind 127.0.0.1 --port 22222
+sc.exe qc DropbearPlus
+sc.exe query DropbearPlus
 ```
 
 内置安装把 EXE 放到系统盘的 `Program Files\DropbearWin`，将 `account.conf`、`hostkey_ed25519_openssh` 和 `authorized_keys` 迁移到 `%ProgramData%\DropbearWin` 后注册自动启动服务。即使 Windows 服务已经删除，默认安装也会用本次便携版的 SSH 账号和密钥替换 ProgramData 中残留的旧身份。缺少新主机密钥时会重新生成，缺少新授权公钥时不会继承旧授权。启动失败时会尝试恢复旧身份。日志、RDP 配置和其他用户文件不受影响。显式指定的数据目录仍按原配置使用。无有效账号时，可先用 `--setup` 或 `--set-account <user> <pass>` 初始化。安装会生成 CLI shims 和 `uninstall-dropbear-service.cmd`。MCP 直接用 EXE 的 `--mcp` 或 `--cua-mcp`，无外置脚本。
@@ -69,8 +71,8 @@ Start-Service DropbearWin
 服务以 Supervisor + Worker 模式运行时：
 
 ```bat
-"C:\Program Files\DropbearWin\dropbear-win-x64.exe" --hot-status
-"C:\Program Files\DropbearWin\dropbear-win-x64.exe" --hot-upgrade C:\Staging\dropbear-win-x64.exe
+"C:\Program Files\DropbearPlus\dropbear-plus-windows-x64.exe" --hot-status
+"C:\Program Files\DropbearPlus\dropbear-plus-windows-x64.exe" --hot-upgrade C:\Staging\dropbear-plus-windows-x64.exe
 ```
 
 升级后新连接由新 Worker 处理，旧 Worker 继续处理已有连接。核对活动代数、PID、版本与 `synced_installed`，并用 SHA-256 确认安装文件已更新。旧版 Rust Supervisor 的安装维护结果由新 Worker 写入 `service.log`。

@@ -2,7 +2,7 @@
 //!
 //! - `net`: zero-dependency Rust `std::net::{TcpStream, UdpSocket, ToSocketAddrs}`
 //! - `http`: native Windows `WinHTTP` (`winhttp.dll`, supports HTTPS TLS 1.2/1.3 & system proxy)
-//!   with a pure `std::net` HTTP/1.1 fallback on non-Windows for Linux unit testing.
+//!   on Windows, and pure-Rust HTTP/1.1 + `rustls` (`ring` + `webpki-roots`) HTTPS TLS 1.2/1.3 on Unix/Linux.
 
 use crate::qjs::{b64_decode, b64_encode};
 use serde_json::{json, Value};
@@ -352,7 +352,7 @@ fn http_request_impl(
 
     let parsed = parse_http_url(url)?;
     let is_https = parsed.scheme == "https";
-    let ua_w = to_wide(&format!("DropbearWin-qjs/{}", crate::agent::SERVER_VERSION));
+    let ua_w = to_wide(&format!("DropbearPlus-qjs/{}", crate::agent::SERVER_VERSION));
 
     unsafe {
         let mut h_session = WinHttpOpen(
@@ -555,13 +555,108 @@ fn http_request_impl(
 }
 
 #[cfg(not(windows))]
+enum UnixHttpStream {
+    Plain(TcpStream),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+}
+
+#[cfg(not(windows))]
+impl Read for UnixHttpStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Plain(s) => s.read(buf),
+            Self::Tls(s) => s.read(buf),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+impl Write for UnixHttpStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Plain(s) => s.write(buf),
+            Self::Tls(s) => s.write(buf),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Plain(s) => s.flush(),
+            Self::Tls(s) => s.flush(),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+#[derive(Debug)]
+struct InsecureServerCertVerifier;
+
+#[cfg(not(windows))]
+impl rustls::client::danger::ServerCertVerifier for InsecureServerCertVerifier {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &rustls::pki_types::CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _message: &[u8],
+        _cert: &rustls::pki_types::CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        #[allow(deprecated)]
+        rustls::crypto::ring::default_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+#[cfg(not(windows))]
+fn build_rustls_config(insecure: bool) -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
+    use std::sync::Arc;
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let builder = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("tls protocol config failed: {e}"))?;
+    let cfg = if insecure {
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(InsecureServerCertVerifier))
+            .with_no_client_auth()
+    } else {
+        let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        builder.with_root_certificates(roots).with_no_client_auth()
+    };
+    Ok(Arc::new(cfg))
+}
+
+#[cfg(not(windows))]
 fn http_request_impl(
     url: &str,
     method: &str,
     headers: &[(String, String)],
     body: &[u8],
     timeout_ms: u64,
-    _insecure: bool,
+    insecure: bool,
     follow_redirects: bool,
     max_bytes: usize,
 ) -> Result<HttpResp, String> {
@@ -569,17 +664,27 @@ fn http_request_impl(
     let mut current_method = method.to_string();
     let mut current_body = body.to_vec();
 
-    for _hop in 0..6 {
+    for _hop in 0..8 {
         let parsed = parse_http_url(&current_url)?;
-        if parsed.scheme == "https" {
-            return Err("https requires Windows WinHTTP backend".to_string());
-        }
-        let mut stream = connect_tcp_with_timeout(&parsed.host, parsed.port, timeout_ms)?;
+        let tcp = connect_tcp_with_timeout(&parsed.host, parsed.port, timeout_ms)?;
         let timeout = Duration::from_millis(timeout_ms.max(50));
-        let _ = stream.set_read_timeout(Some(timeout));
-        let _ = stream.set_write_timeout(Some(timeout));
+        let _ = tcp.set_read_timeout(Some(timeout));
+        let _ = tcp.set_write_timeout(Some(timeout));
 
-        let host_hdr = if parsed.port == 80 {
+        let mut stream = if parsed.scheme == "https" {
+            let tls_cfg = build_rustls_config(insecure)?;
+            let server_name = rustls::pki_types::ServerName::try_from(parsed.host.clone())
+                .map_err(|e| format!("https invalid server name '{}': {e}", parsed.host))?;
+            let conn = rustls::ClientConnection::new(tls_cfg, server_name)
+                .map_err(|e| format!("https tls init failed: {e}"))?;
+            UnixHttpStream::Tls(Box::new(rustls::StreamOwned::new(conn, tcp)))
+        } else {
+            UnixHttpStream::Plain(tcp)
+        };
+
+        let is_default_port =
+            (parsed.scheme == "http" && parsed.port == 80) || (parsed.scheme == "https" && parsed.port == 443);
+        let host_hdr = if is_default_port {
             parsed.host.clone()
         } else {
             format!("{}:{}", parsed.host, parsed.port)
@@ -604,7 +709,7 @@ fn http_request_impl(
         }
         if !has_ua {
             req.push_str(&format!(
-                "User-Agent: DropbearWin-qjs/{}\r\n",
+                "User-Agent: DropbearPlus-qjs/{}\r\n",
                 crate::agent::SERVER_VERSION
             ));
         }
@@ -629,6 +734,10 @@ fn http_request_impl(
             match stream.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => raw.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof && !raw.is_empty() => {
+                    // Some TLS servers close TCP without close_notify after sending full body.
+                    break;
+                }
                 Err(e) => return Err(format!("http read failed: {}", e)),
             }
         }
@@ -706,4 +815,15 @@ fn decode_chunked(data: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(all(test, not(windows)))]
+mod unix_tls_tests {
+    use super::*;
+
+    #[test]
+    fn test_rustls_configs_build_cleanly() {
+        assert!(build_rustls_config(false).is_ok());
+        assert!(build_rustls_config(true).is_ok());
+    }
 }

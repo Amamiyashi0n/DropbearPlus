@@ -1,21 +1,25 @@
-//! Windows TCP 22 listener inspection and force-kill takeover helpers.
+//! Cross-platform TCP 22 listener inspection (Windows IPHelper / Linux procfs).
+
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-pub(super) fn conflicts(bind: IpAddr, local: IpAddr, port: u16) -> bool {
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn conflicts(bind: IpAddr, local: IpAddr, port: u16) -> bool {
     port == 22
         && bind.is_ipv4() == local.is_ipv4()
         && (bind.is_unspecified() || local.is_unspecified() || bind == local)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, PartialEq)]
-pub(super) enum Plan {
+pub(crate) enum Plan {
     Free,
     Existing,
     OpenSsh(u32),
     Occupied(Vec<u32>),
 }
 
-pub(super) fn classify(
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn classify(
     owners: &[u32],
     current: Option<u32>,
     sshd: Option<u32>,
@@ -31,9 +35,16 @@ pub(super) fn classify(
     if others.is_empty() {
         return Ok(Plan::Existing);
     }
+    #[cfg(windows)]
     if others.iter().any(|&pid| pid == 0 || pid == 4) {
         return Err(format!(
             "TCP 22 is occupied by Windows System PID(s) {others:?}, which cannot be terminated."
+        ));
+    }
+    #[cfg(not(windows))]
+    if others.iter().any(|&pid| pid == 0) {
+        return Err(format!(
+            "TCP 22 is occupied by kernel/unattributed socket owner(s) {others:?}."
         ));
     }
     if others.len() == 1 && Some(others[0]) == sshd {
@@ -42,7 +53,6 @@ pub(super) fn classify(
     Ok(Plan::Occupied(others))
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn resolve_bind_ips(bind_addr: &str) -> Vec<IpAddr> {
     let trimmed = bind_addr.trim_matches(['[', ']']);
     if let Ok(ip) = trimmed.parse::<IpAddr>() {
@@ -63,8 +73,123 @@ pub(crate) fn resolve_bind_ips(bind_addr: &str) -> Vec<IpAddr> {
     ]
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_listening_inodes(bind: IpAddr, port: u16) -> Result<Vec<u64>, String> {
+    use std::fs;
+    let mut inodes = Vec::new();
+    let table_path = if bind.is_ipv4() {
+        "/proc/net/tcp"
+    } else {
+        "/proc/net/tcp6"
+    };
+    let Ok(content) = fs::read_to_string(table_path) else {
+        return Ok(inodes);
+    };
+    for line in content.lines().skip(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 10 {
+            continue;
+        }
+        // State 0A == TCP_LISTEN
+        if cols[3] != "0A" {
+            continue;
+        }
+        let Some((hex_ip, hex_port)) = cols[1].split_once(':') else {
+            continue;
+        };
+        let Ok(local_port) = u16::from_str_radix(hex_port, 16) else {
+            continue;
+        };
+        if local_port != port {
+            continue;
+        }
+        let local_ip = if bind.is_ipv4() {
+            let Ok(v) = u32::from_str_radix(hex_ip, 16) else {
+                continue;
+            };
+            IpAddr::V4(Ipv4Addr::from(v.to_ne_bytes()))
+        } else {
+            if hex_ip.len() != 32 {
+                continue;
+            }
+            let mut octets = [0u8; 16];
+            let mut ok = true;
+            for chunk in 0..4 {
+                let s = &hex_ip[chunk * 8..(chunk + 1) * 8];
+                if let Ok(word) = u32::from_str_radix(s, 16) {
+                    octets[chunk * 4..(chunk + 1) * 4].copy_from_slice(&word.to_ne_bytes());
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                continue;
+            }
+            IpAddr::V6(Ipv6Addr::from(octets))
+        };
+        if bind.is_unspecified() || local_ip.is_unspecified() || bind == local_ip {
+            if let Ok(inode) = cols[9].parse::<u64>() {
+                if inode != 0 {
+                    inodes.push(inode);
+                }
+            }
+        }
+    }
+    inodes.sort_unstable();
+    inodes.dedup();
+    Ok(inodes)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_owners_for_port(bind: IpAddr, port: u16) -> Result<Vec<(u32, String)>, String> {
+    use std::collections::HashSet;
+    use std::fs;
+    let inodes: HashSet<u64> = linux_listening_inodes(bind, port)?.into_iter().collect();
+    if inodes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut found: Vec<(u32, String)> = Vec::new();
+    let Ok(proc_entries) = fs::read_dir("/proc") else {
+        return Ok(found);
+    };
+    for entry in proc_entries.flatten() {
+        let fname = entry.file_name();
+        let Some(pid) = fname.to_str().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+        let fd_dir = entry.path().join("fd");
+        let Ok(fds) = fs::read_dir(&fd_dir) else {
+            continue;
+        };
+        let mut matched = false;
+        for fd in fds.flatten() {
+            if let Ok(target) = fs::read_link(fd.path()) {
+                let s = target.to_string_lossy();
+                if let Some(rest) = s.strip_prefix("socket:[").and_then(|r| r.strip_suffix(']')) {
+                    if let Ok(inode) = rest.parse::<u64>() {
+                        if inodes.contains(&inode) {
+                            matched = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if matched {
+            let comm = fs::read_to_string(entry.path().join("comm"))
+                .map(|s| s.trim().to_string())
+                .unwrap_or_else(|_| "unknown".to_string());
+            found.push((pid, comm));
+        }
+    }
+    found.sort_by_key(|(pid, _)| *pid);
+    found.dedup_by_key(|(pid, _)| *pid);
+    Ok(found)
+}
+
 #[cfg(windows)]
-pub(super) fn owners(bind: IpAddr) -> Result<Vec<u32>, String> {
+pub(crate) fn owners(bind: IpAddr) -> Result<Vec<u32>, String> {
     use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
@@ -99,7 +224,6 @@ pub(super) fn owners(bind: IpAddr) -> Result<Vec<u32>, String> {
         }
         let count = *table.first().ok_or("Empty TCP table")? as usize;
         let mut result = Vec::new();
-        // Both OWNER_PID table layouts begin with a DWORD count followed by DWORD-aligned rows.
         macro_rules! rows {
             ($row:ty, $ip:expr) => {{
                 if count > (table.len() - 1) * 4 / std::mem::size_of::<$row>() {
@@ -263,6 +387,7 @@ mod tests {
             Ok(Plan::Occupied(vec![12, 13]))
         );
         assert!(classify(&[0], None, Some(0)).is_err());
+        #[cfg(windows)]
         assert!(classify(&[4], None, None).is_err());
     }
     #[test]

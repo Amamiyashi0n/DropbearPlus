@@ -1,6 +1,7 @@
 //! Only retire files in the managed program directory after publishing all
 //! entry points. Never walk a portable bundle, user profile or data directory.
-use super::{CLI_SHIM_EXES, INSTALLED_MARKER_FILE};
+use crate::service::{CLI_SHIM_EXES, INSTALLED_MARKER_FILE};
+use crate::core::paths::LEGACY_INSTALLED_MARKER_FILE;
 use sha2::{Digest, Sha256};
 use std::{fs, io, path::Path};
 
@@ -64,7 +65,7 @@ fn matches_digest(path: &Path, digest: &str) -> io::Result<bool> {
     Ok(hex::encode(hash.finalize()) == digest)
 }
 
-pub(super) fn direct_entry(meta: &fs::Metadata) -> bool {
+pub(crate) fn direct_entry(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -76,15 +77,19 @@ pub(super) fn direct_entry(meta: &fs::Metadata) -> bool {
     !meta.is_symlink()
 }
 
-pub(super) fn managed(dir: &Path) -> io::Result<bool> {
+pub(crate) fn managed(dir: &Path) -> io::Result<bool> {
     if !direct_entry(&dir.symlink_metadata()?) {
         return Ok(false);
     }
-    match dir.join(INSTALLED_MARKER_FILE).symlink_metadata() {
-        Ok(m) => Ok(m.is_file() && direct_entry(&m)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e),
+    for marker in [INSTALLED_MARKER_FILE, LEGACY_INSTALLED_MARKER_FILE] {
+        match dir.join(marker).symlink_metadata() {
+            Ok(m) if m.is_file() && direct_entry(&m) => return Ok(true),
+            Ok(_) => return Ok(false),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        }
     }
+    Ok(false)
 }
 
 pub(crate) fn sweep(installed: &Path) -> io::Result<Cleanup> {
@@ -156,7 +161,7 @@ mod tests {
     fn migration_requires_marker_and_matching_content_and_preserves_user_files() {
         let dir = std::env::temp_dir().join(format!("dbw-clean-{:016x}", rand::random::<u64>()));
         fs::create_dir(&dir).unwrap();
-        let exe = dir.join("dropbear-win-x64.exe");
+        let exe = dir.join("dropbear-plus-windows-x64.exe");
         fs::write(&exe, "main").unwrap();
         let old = dir.join("cua-mcp.mjs");
         fs::write(&old, "original").unwrap();
@@ -202,9 +207,9 @@ mod tests {
     fn publish_before_cleanup_and_refresh_after_replacement() {
         let dir = std::env::temp_dir().join(format!("dbw-cli-{:016x}", rand::random::<u64>()));
         fs::create_dir(&dir).unwrap();
-        let exe = dir.join("dropbear-win-x64.exe");
+        let exe = dir.join("dropbear-plus-windows-x64.exe");
         let shim = dir.join("cua-mcp.exe");
-        let prev = dir.join("dropbear-win-x64.exe.prev");
+        let prev = dir.join("dropbear-plus-windows-x64.exe.prev");
         fs::write(dir.join(INSTALLED_MARKER_FILE), "").unwrap();
         fs::write(&exe, "one").unwrap();
         fs::write(&prev, "backup").unwrap();

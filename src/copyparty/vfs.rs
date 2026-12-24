@@ -403,31 +403,14 @@ pub fn now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Set file last-modified time (Unix seconds). Implemented on Windows via `SetFileTime`.
+/// Set file last-modified time (Unix seconds) on both Windows and Unix.
 pub fn set_file_mtime(path: &Path, unix_secs: u64) {
     if unix_secs == 0 {
         return;
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Foundation::FILETIME;
-        use windows_sys::Win32::Storage::FileSystem::SetFileTime;
-        if let Ok(file) = fs::OpenOptions::new().write(true).open(path) {
-            // Windows FILETIME epoch is 1601-01-01 (11_644_473_600s before Unix epoch), 100ns ticks.
-            let ticks = unix_secs.saturating_add(11_644_473_600).saturating_mul(10_000_000);
-            let ft = FILETIME {
-                dwLowDateTime: (ticks & 0xFFFF_FFFF) as u32,
-                dwHighDateTime: (ticks >> 32) as u32,
-            };
-            unsafe {
-                let _ = SetFileTime(file.as_raw_handle(), std::ptr::null(), std::ptr::null(), &ft);
-            }
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (path, unix_secs);
+    if let Ok(file) = fs::OpenOptions::new().write(true).open(path) {
+        let target = UNIX_EPOCH + std::time::Duration::from_secs(unix_secs);
+        let _ = file.set_modified(target);
     }
 }
 

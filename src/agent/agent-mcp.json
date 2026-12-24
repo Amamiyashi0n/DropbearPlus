@@ -1,18 +1,42 @@
 {
   "schema_version": 2,
-  "name": "dropbear-win",
+  "name": "dropbear-plus",
   "embedded": true,
   "storage": "in-binary",
   "transport": "stdio",
-  "entrypoint": "dropbear-win-x64.exe",
+  "entrypoint": "dropbear-plus",
+  "platforms": {
+    "windows": {
+      "ssh": true,
+      "sftp": true,
+      "scp": true,
+      "copyparty": true,
+      "qjs": true,
+      "hot_upgrade": true,
+      "service_manager": "windows-scm",
+      "cua": true,
+      "wsl_bridge": true
+    },
+    "linux": {
+      "ssh": true,
+      "sftp": true,
+      "scp": true,
+      "copyparty": true,
+      "qjs": true,
+      "hot_upgrade": true,
+      "service_manager": "systemd",
+      "cua": false,
+      "wsl_bridge": false
+    }
+  },
   "args": [
     "--mcp"
   ],
   "cua_repl_args": [
     "--cua-mcp"
   ],
-  "ssh_stdio_command": "__dropbear_win_mcp_serve__",
-  "cua_ssh_stdio_command": "__dropbear_win_cua_mcp_serve__",
+  "ssh_stdio_command": "__dropbear_plus_mcp_serve__",
+  "cua_ssh_stdio_command": "__dropbear_plus_cua_mcp_serve__",
   "tools": [
     "dropbear_context",
     "dropbear_guide",
@@ -51,8 +75,8 @@
     "dropbear://skill/cua"
   ],
   "prompt": "dropbear_onboarding",
-  "ssh_discovery": "__dropbear_win_manifest__",
-  "index_command": "__dropbear_win_index__",
+  "ssh_discovery": "__dropbear_plus_manifest__",
+  "index_command": "__dropbear_plus_index__",
   "cua_repl_resources": [
     "dropbear://index",
     "dropbear://skill",

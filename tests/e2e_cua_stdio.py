@@ -1,4 +1,5 @@
-"""Exercise embedded CUA and its installed hard link over stdio without controlling the desktop."""
+"""Exercise embedded CUA REPL and its shim link over stdio without controlling the desktop.
+Works on both Windows (full CUA sessions check) and Linux (REPL works; desktop actions cleanly report Windows-only)."""
 import json
 import os
 import shutil
@@ -7,14 +8,15 @@ from pathlib import Path
 import subprocess
 import sys
 
+IS_WINDOWS = os.name == "nt"
+
 
 def exercise(executable, *flags):
-    # This identity intentionally matches no desktop, so turn_ended has no target.
-    user = "__dbw_cua_stdio_fixture__"
+    user = "__dbp_cua_stdio_fixture__"
     requests = []
 
     def request(method, **params):
-        requests.append(dict(jsonrpc="2.0", id=len(requests)+1, method=method, params=params))
+        requests.append(dict(jsonrpc="2.0", id=len(requests) + 1, method=method, params=params))
 
     def tool(name, **args):
         request("tools/call", name=name, arguments=args)
@@ -32,19 +34,26 @@ def exercise(executable, *flags):
     tool("js", code="nodeRepl.write('恢复成功')")
     tool("turn_ended", session_id="stdio", turn_id="1")
     tool("turn_ended", session_id="stdio", turn_id="1")
-    tool("js", code=(
-        'const {sky} = await import("@oai/sky"); '
-        'const {cua: sdk} = await import("@oai/cua"); '
-        'nodeRepl.write([sdk === cua, typeof sky.list_windows, '
-        'Array.isArray(await cua.sessions({emit:false}))].join(","))'
-    ))
+    if IS_WINDOWS:
+        tool("js", code=(
+            'const {sky} = await import("@oai/sky"); '
+            'const {cua: sdk} = await import("@oai/cua"); '
+            'nodeRepl.write([sdk === cua, typeof sky.list_windows, '
+            'Array.isArray(await cua.sessions({emit:false}))].join(","))'
+        ))
+    else:
+        tool("js", code=(
+            'const {sky} = await import("@oai/sky"); '
+            'const {cua: sdk} = await import("@oai/cua"); '
+            'nodeRepl.write([sdk === cua, typeof sky.list_windows].join(","))'
+        ))
     request("ping")
     frames = [json.dumps(req).encode() + b"\n" for req in requests]
     frames.insert(1, b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
     run = subprocess.run([str(executable), *flags, "--user", user], input=b"".join(frames),
                          capture_output=True, timeout=20, check=True)
     messages = [json.loads(line) for line in run.stdout.splitlines()]
-    assert [msg["id"] for msg in messages] == list(range(1, len(requests)+1)), messages
+    assert [msg["id"] for msg in messages] == list(range(1, len(requests) + 1)), messages
     results = [msg["result"] for msg in messages]
     assert results[0]["serverInfo"]["name"] == "cua_repl"
     assert {t["name"] for t in results[1]["tools"]} == {
@@ -57,32 +66,38 @@ def exercise(executable, *flags):
     assert "undefined" in results[7]["content"][0]["text"]
     assert "timed out" in results[8]["content"][0]["text"]
     assert "恢复成功" in results[9]["content"][0]["text"]
-    assert results[-2]["content"][0]["text"] == "true,function,true"
+    expected_sdk = "true,function,true" if IS_WINDOWS else "true,function"
+    assert results[-2]["content"][0]["text"] == expected_sdk
     assert results[-1] == {}
     print(f"{executable.name}: {len(messages)} replies verified, clean EOF")
 
 
 def exercise_embedded(source):
-    # Use the same filesystem as the PE for WSL interop and NTFS hard links.
     with tempfile.TemporaryDirectory(dir=source.parent) as tmp:
         exe = Path(tmp) / source.name
         shutil.copy2(source, exe)
+        if not IS_WINDOWS:
+            os.chmod(exe, 0o755)
         exercise(exe, "--cua-mcp")
-        alias = Path(tmp) / "cua-mcp.exe"
+        alias = Path(tmp) / ("cua-mcp.exe" if IS_WINDOWS else "cua-mcp")
         os.link(exe, alias)
         assert os.path.samefile(exe, alias)
         exercise(alias)
-        # A cross-session subprocess re-enters the hard link with --cua.
         response = subprocess.run(
             [str(alias), "--cua", "--json-stdin"], input=b'{"action":"sessions"}',
-            capture_output=True, timeout=20, check=True,
+            capture_output=True, timeout=20,
         )
-        assert json.loads(response.stdout)["ok"]
+        if IS_WINDOWS:
+            assert response.returncode == 0
+            assert json.loads(response.stdout)["ok"]
+        else:
+            assert response.returncode != 0
+            assert b"Windows" in response.stderr
 
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        raise SystemExit("usage: python tests/e2e_cua_stdio.py EXE [...]")
+        raise SystemExit("usage: python3 tests/e2e_cua_stdio.py BINARY [...]")
     for item in sys.argv[1:]:
         path = Path(item).resolve(strict=True)
         exercise_embedded(path)

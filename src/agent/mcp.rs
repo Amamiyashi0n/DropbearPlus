@@ -4,7 +4,6 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::env;
 use std::io::{self, BufRead, BufReader, Write};
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
@@ -148,7 +147,7 @@ fn repl_outcome_to_mcp(outcome: qjs::CuaReplOutcome) -> Value {
 fn dropbear_cua_tool_schema() -> Value {
     json!({
             "name": "dropbear_cua",
-            "description": "Native Rust cross-session Windows desktop & CDP automation (CUA): sessions, state, apps, windows, focus, maximize, minimize, restore, close, ax, ax-shot, screenshot, move, click, drag, scroll, paste, clipboard, type, key, set-value, select-text, secondary, launch, browsers, tabs, new-tab, turn-ended. Auto-bootstraps via DPAPI RDP profile when zero interactive sessions exist.",
+            "description": "[Windows-only] Native Rust cross-session Windows desktop & CDP automation (CUA): sessions, state, apps, windows, focus, maximize, minimize, restore, close, ax, ax-shot, screenshot, move, click, drag, scroll, paste, clipboard, type, key, set-value, select-text, secondary, launch, browsers, tabs, new-tab, turn-ended. Auto-bootstraps via DPAPI RDP profile when zero interactive sessions exist.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -213,7 +212,7 @@ fn dropbear_copyparty_tool_schema() -> Value {
                 "dir": { "type": "string", "description": "Convenience directory mounted at '/' when 'volumes' is omitted." },
                 "volumes": { "type": "array", "items": { "type": "string" }, "description": "copyparty -v specs (e.g. ['C:\\\\Share::r,admin:rwmda.'])." },
                 "accounts": { "type": "array", "items": { "type": "string" }, "description": "copyparty -a specs (['user:pass'] or ['user:pbkdf2-sha256$...'])." },
-                "reuse_dropbear_account": { "type": "boolean", "default": false, "description": "Trust DropbearWin account.conf as admin user." },
+                "reuse_dropbear_account": { "type": "boolean", "default": false, "description": "Trust DropbearPlus account.conf as admin user." },
                 "dropbear_data_dir": { "type": "string" },
                 "data_dir": { "type": "string", "description": "State directory for index.json, shares.json, and salt.txt." },
                 "config": { "type": "string", "description": "Path to copyparty-style INI config (-c)." },
@@ -439,7 +438,7 @@ fn tools_schema() -> Value {
         },
         {
             "name": "dropbear_guide",
-            "description": "Compact DropbearWin execution & discovery guide.",
+            "description": "Compact DropbearPlus execution & discovery guide.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
         },
         {
@@ -507,7 +506,7 @@ fn tools_schema() -> Value {
         },
         {
             "name": "dropbear_cua_repl",
-            "description": "Persistent JavaScript CUA REPL powered by embedded QuickJS-NG + Win32/UIAutomation/CDP. Exposes @oai/sky (global sky), @oai/cua (global cua with cross-WTS setTarget/sessions/ensureSession), and nodeRepl.{env,write,emitImage}.",
+            "description": "[Windows-only desktop control] Persistent JavaScript CUA REPL powered by embedded QuickJS-NG + Win32/UIAutomation/CDP. Exposes @oai/sky (global sky), @oai/cua (global cua with cross-WTS setTarget/sessions/ensureSession), and nodeRepl.{env,write,emitImage}.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -523,7 +522,7 @@ fn tools_schema() -> Value {
         },
         {
             "name": "dropbear_rdp",
-            "description": "Headless loopback RDP desktop login & session keepalive (127.0.0.1). Ensures an interactive WTS desktop session exists when no user is logged on, or queries/disconnects the managed loopback session.",
+            "description": "[Windows-only] Headless loopback RDP desktop login & session keepalive (127.0.0.1). Ensures an interactive WTS desktop session exists when no user is logged on, or queries/disconnects the managed loopback session.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -544,7 +543,7 @@ fn tools_schema() -> Value {
         dropbear_cua_tool_schema(),
         {
             "name": "dropbear_session_screenshot",
-            "description": "Capture a PNG or compact Baseline JPEG screenshot of a Windows interactive WTS session (active console/RDP, specific session_id, or user). Supports full virtual desktop, primary monitor, region (x,y,w,h), max_width downscaling, format ('png'|'jpeg'), quality (1-100), include_overlay (for visual CUA inspection), and native MCP image content block return.",
+            "description": "[Windows-only] Capture a PNG or compact Baseline JPEG screenshot of a Windows interactive WTS session (active console/RDP, specific session_id, or user). Supports full virtual desktop, primary monitor, region (x,y,w,h), max_width downscaling, format ('png'|'jpeg'), quality (1-100), include_overlay (for visual CUA inspection), and native MCP image content block return.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -591,13 +590,13 @@ fn tools_schema() -> Value {
         },
         {
             "name": "dropbear_exec",
-            "description": "[TIER 3 — FALLBACK ONLY] Last-resort Windows cmd.exe / powershell.exe wrapper. Use ONLY when Windows-proprietary CLI/COM/WMI/SCM tools cannot be handled by Tier 1 dropbear_qjs (fs/proc) or Tier 2 dropbear_wsl.",
+            "description": "Execute a shell command on the host OS (Windows: cmd.exe/powershell.exe; Linux: bash/sh/zsh). Prefer dropbear_qjs for file I/O, JSON/TOML, HTTP/HTTPS, and exact-argv subprocesses.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "command": { "type": "string" },
                     "cwd": { "type": "string" },
-                    "shell": { "type": "string", "enum": ["cmd", "powershell"], "default": "cmd" }
+                    "shell": { "type": "string", "enum": ["auto", "cmd", "powershell", "sh", "bash", "zsh"], "default": "auto" }
                 },
                 "required": ["command"],
                 "additionalProperties": false
@@ -800,7 +799,7 @@ fn call_tool_in(
                 "cpuinfo" => sysinfo::cpuinfo_output(),
                 "meminfo" => sysinfo::meminfo_output(),
                 "diskinfo" => {
-                    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from(r"C:\"));
+                    let cwd = env::current_dir().unwrap_or_else(|_| sysinfo::default_root_dir());
                     sysinfo::diskinfo_output(&cwd)
                 }
                 "toolsinfo" => sysinfo::toolsinfo_json(),
@@ -827,7 +826,7 @@ fn call_tool_in(
             let shell = args
                 .get("shell")
                 .and_then(|v| v.as_str())
-                .unwrap_or("cmd");
+                .unwrap_or("auto");
             if shell != "powershell" {
                 if let Some(out) = crate::qjs_io::try_execute_qjs_chain_with_cwd_and_hooks(
                     cmd_str.trim(),
@@ -844,21 +843,29 @@ fn call_tool_in(
                     return tool_text(res.to_string(), out.exit_code != 0);
                 }
             }
+            #[cfg(windows)]
             let mut c = if shell == "powershell" {
                 let mut p = Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
                 p.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd_str]);
                 p
             } else {
                 let mut p = Command::new(r"C:\Windows\System32\cmd.exe");
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    p.arg("/d").arg("/c").raw_arg(cmd_str);
-                }
-                #[cfg(not(windows))]
-                {
-                    p.args(["/d", "/c", cmd_str]);
-                }
+                use std::os::windows::process::CommandExt;
+                p.arg("/d").arg("/c").raw_arg(cmd_str);
+                p
+            };
+            #[cfg(not(windows))]
+            let mut c = if shell == "powershell" {
+                let mut p = Command::new("pwsh");
+                p.args(["-NoProfile", "-Command", cmd_str]);
+                p
+            } else {
+                let chosen = match shell {
+                    "auto" | "cmd" | "" => crate::exec::shell_backend(),
+                    other => other.to_string(),
+                };
+                let mut p = Command::new(crate::exec::posix_shell_path(&chosen));
+                p.args(["-c", cmd_str]);
                 p
             };
             if let Some(ref dir) = explicit_cwd {
@@ -1078,7 +1085,7 @@ fn resource_request(id: Value, method: &str, params: &Value, host: Option<(&str,
             let mut list = Vec::new();
             if host.is_some() {
                 list.extend([
-                    json!({"uri":"dropbear://context","name":"context","description":"Live Windows identity and session","mimeType":json_type}),
+                    json!({"uri":"dropbear://context","name":"context","description":"Live host OS, identity, capabilities and sessions","mimeType":json_type}),
                     json!({"uri":"dropbear://guide","name":"guide","description":"Host-specific execution guide","mimeType":markdown}),
                     json!({"uri":"dropbear://manifest","name":"manifest","description":"Embedded content hashes and SSH commands","mimeType":json_type}),
                 ]);
@@ -1138,10 +1145,10 @@ fn handle_request_in(
                     "prompts": { "listChanged": false }
                 },
                 "serverInfo": {
-                    "name": "dropbear-win",
+                    "name": "dropbear-plus",
                     "version": agent::SERVER_VERSION
                 },
-                "instructions": "Read dropbear://index or call dropbear_skill with target 'index', then fetch just the relevant topic. Check dropbear_context for the live Windows user and session. Prefer dropbear_copyparty (embedded HTTP/WebDAV/up2k/zip) for file transfers, dropbear_qjs for files and processes, dropbear_wsl for Linux tools and dropbear_exec for Windows shell features. See dropbear://skill/transfer and dropbear://skill/cua."
+                "instructions": "Read dropbear://index or call dropbear_skill with target 'index', then fetch just the relevant topic. Check dropbear_context for live OS (windows/linux), user identity, and enabled features (note: CUA desktop/RDP/screenshot/WSL tools are Windows-only). Prefer dropbear_copyparty (embedded HTTP/WebDAV/up2k/zip) for file transfers, dropbear_qjs for files and processes, and dropbear_exec for native host shell commands."
             }),
         ),
         "ping" => ok_rpc(id, json!({})),
@@ -1159,7 +1166,7 @@ fn handle_request_in(
                 "prompts": [
                     {
                         "name": "dropbear_onboarding",
-                        "description": "Load live DropbearWin context and compact agent guide."
+                        "description": "Load live DropbearPlus context and compact agent guide."
                     }
                 ]
             }),
@@ -1178,7 +1185,7 @@ fn handle_request_in(
             ok_rpc(
                 id,
                 json!({
-                    "description": "DropbearWin live onboarding context",
+                    "description": "DropbearPlus live onboarding context",
                     "messages": [{
                         "role": "user",
                         "content": { "type": "text", "text": combined }
@@ -1404,7 +1411,7 @@ pub fn run_mcp_cli() -> i32 {
     match serve_stdio(&mut reader, &mut writer, "local", 22) {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("dropbear-win mcp error: {}", e);
+            eprintln!("dropbear-plus mcp error: {}", e);
             1
         }
     }
@@ -1447,7 +1454,7 @@ mod tests {
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
         assert_eq!(lines.len(), 5);
-        assert_eq!(lines[0]["result"]["serverInfo"]["name"], "dropbear-win");
+        assert_eq!(lines[0]["result"]["serverInfo"]["name"], "dropbear-plus");
         assert!(lines[0]["result"]["instructions"]
             .as_str()
             .unwrap()
@@ -1517,11 +1524,27 @@ mod tests {
         assert!(lines[3]["result"]["contents"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("# DropbearWin"));
+            .contains("# DropbearPlus"));
         assert!(lines[4]["result"]["messages"][0]["content"]["text"]
             .as_str()
             .unwrap()
-            .contains("# DropbearWin"));
+            .contains("# DropbearPlus"));
+
+        #[cfg(not(windows))]
+        {
+            let exec_res = call_tool_in(
+                &mut qjs::CuaRepl::default(),
+                &mut crate::copyparty::ManagedCopyparty::default(),
+                "dropbear_exec",
+                &json!({ "command": "printf '%s' linux-mcp-exec-ok" }),
+                "tester",
+                22222,
+            );
+            assert_eq!(exec_res["isError"], false, "{exec_res}");
+            let body: Value = serde_json::from_str(exec_res["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(body["exit_code"], 0);
+            assert_eq!(body["stdout"], "linux-mcp-exec-ok");
+        }
     }
 
     #[test]

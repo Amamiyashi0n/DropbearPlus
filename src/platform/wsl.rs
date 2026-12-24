@@ -122,6 +122,7 @@ pub fn resolve_executable() -> Option<PathBuf> {
 
     // 3. Standard install locations
     for fixed in [
+        r"C:\Program Files\DropbearPlus\wsl-bridge.exe",
         r"C:\Program Files\DropbearWin\wsl-bridge.exe",
         r"C:\Program Files\wsl-bridge\wsl-bridge.exe",
         r"C:\ProgramData\wsl-bridge\wsl-bridge.exe",
@@ -237,7 +238,7 @@ pub fn run_wsl_bridge_cli(cli_args: &[String]) -> i32 {
                 env::current_exe()
                     .ok()
                     .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-                    .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\DropbearWin"))
+                    .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\DropbearPlus"))
             };
             match extract_to_dir(&target_dir, also_shims) {
                 Ok(p) => {
@@ -1000,7 +1001,7 @@ mod win_impl {
 
         let mut lsa: HANDLE = std::ptr::null_mut();
         let mut mode: u32 = 0;
-        let proc_bytes = b"DropbearWinWsl";
+        let proc_bytes = b"DropbearPlusWsl";
         let proc_name = LsaString {
             length: proc_bytes.len() as u16,
             maximum_length: proc_bytes.len() as u16,

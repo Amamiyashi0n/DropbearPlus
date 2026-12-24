@@ -3,9 +3,8 @@ use pbkdf2::pbkdf2;
 use rand::RngCore;
 use russh::keys::{self, Algorithm, PrivateKey, PublicKey};
 use sha2::Sha256;
-use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
@@ -32,6 +31,11 @@ impl AccountStore {
         let data_dir = resolve_data_dir(explicit_dir)?;
         fs::create_dir_all(&data_dir)
             .map_err(|e| format!("failed to create data dir {}: {}", data_dir.display(), e))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&data_dir, fs::Permissions::from_mode(0o700));
+        }
         let permits = kdf_concurrency_limit();
         Ok(Self {
             data_dir,
@@ -88,6 +92,11 @@ impl AccountStore {
         let tmp = self.data_dir.join("account.tmp");
         fs::write(&tmp, content.as_bytes())
             .map_err(|e| format!("failed to write {}: {}", tmp.display(), e))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+        }
         if fs::rename(&tmp, &path).is_err() {
             let _ = fs::remove_file(&path);
             fs::rename(&tmp, &path)
@@ -174,7 +183,7 @@ impl AccountStore {
         reader: &mut R,
         writer: &mut W,
     ) -> Result<String, String> {
-        let _ = write!(writer, "Dropbear for Windows first-run setup\nSSH username: ");
+        let _ = write!(writer, "DropbearPlus first-run setup\nSSH username: ");
         let _ = writer.flush();
         let username = read_trimmed_line(reader)?
             .ok_or_else(|| "setup cancelled: no username provided".to_string())?;
@@ -217,6 +226,11 @@ impl AccountStore {
             .map_err(|e| format!("failed to encode hostkey: {}", e))?;
         fs::write(&path, pem.as_bytes())
             .map_err(|e| format!("failed to write hostkey {}: {}", path.display(), e))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        }
         Ok(key)
     }
 }
@@ -250,45 +264,18 @@ fn parse_pbkdf2_line(username: &str, line: &str) -> Result<AccountRecord, String
 }
 
 pub fn resolve_data_dir(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
-    if let Some(d) = explicit {
-        return Ok(d);
-    }
-    if let Ok(env_dir) = env::var("DROPBEAR_WIN_DATA_DIR") {
-        if !env_dir.is_empty() {
-            return Ok(PathBuf::from(env_dir));
-        }
-    }
-    let exe_dir = env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
-    if let Some(ref dir) = exe_dir {
-        if dir.join("dropbear-win.installed").is_file() {
-            if let Some(pd) = installed_data_path() {
-                return Ok(pd);
-            }
-        }
-        let portable = dir.join("dropbear-win-data");
-        if portable.is_dir() || fs::create_dir_all(&portable).is_ok() {
-            return Ok(portable);
-        }
-    }
-    if let Some(pd) = installed_data_path() {
-        return Ok(pd);
-    }
-    Ok(env::temp_dir().join("DropbearWin"))
+    crate::core::paths::resolve_data_dir(explicit)
 }
 
 pub fn installed_data_path() -> Option<PathBuf> {
-    if let Ok(pd) = env::var("ProgramData") {
-        if !pd.is_empty() {
-            return Some(Path::new(&pd).join("DropbearWin"));
-        }
-    }
-    None
+    crate::core::paths::installed_data_path()
 }
 
 fn kdf_concurrency_limit() -> usize {
-    if let Ok(v) = env::var("DROPBEAR_WIN_KDF_CONCURRENCY") {
+    if let Some(v) = crate::core::paths::env_var_compat(
+        "DROPBEAR_PLUS_KDF_CONCURRENCY",
+        "DROPBEAR_WIN_KDF_CONCURRENCY",
+    ) {
         if let Ok(n) = v.parse::<usize>() {
             if (1..=16).contains(&n) {
                 return n;
@@ -329,6 +316,7 @@ fn read_trimmed_line<R: std::io::BufRead>(reader: &mut R) -> Result<Option<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
 
     #[test]
     fn test_pbkdf2_roundtrip_and_parse() {

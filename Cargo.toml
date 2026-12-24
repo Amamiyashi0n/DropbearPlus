@@ -1,12 +1,12 @@
 [package]
-name = "dropbear-win"
+name = "dropbear-plus"
 version = "0.1.0"
 edition = "2021"
-default-run = "dropbear-win"
-description = "DropbearWin — Native Windows SSH2/SFTP/SCP server with embedded QuickJS-NG, wsl-bridge, cross-session CUA + cua_repl MCP, and in-binary Skills"
+default-run = "dropbear-plus"
+description = "DropbearPlus — Cross-platform (Windows & Linux) single-binary Rust SSH2/SFTP/SCP/HTTP(copyparty) server with embedded QuickJS-NG, stdio MCP, in-binary Skills, zero-downtime hot-upgrade, and Windows CUA"
 
 [[bin]]
-name = "dropbear-win"
+name = "dropbear-plus"
 path = "src/main.rs"
 
 [dependencies]
@@ -25,6 +25,11 @@ rquickjs = { version = "0.15", features = ["loader"] }
 
 [build-dependencies]
 flate2 = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
 
 [target.'cfg(windows)'.dependencies]
 ironrdp-core = "0.3"

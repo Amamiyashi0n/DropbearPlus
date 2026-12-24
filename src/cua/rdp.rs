@@ -92,12 +92,16 @@ pub fn rdp_state_dir() -> PathBuf {
     #[cfg(windows)]
     {
         let pd = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".to_string());
-        let p = PathBuf::from(pd).join("DropbearWin").join("rdp");
-        if std::fs::create_dir_all(&p).is_ok() {
-            return p;
+        let plus = PathBuf::from(&pd).join("DropbearPlus").join("rdp");
+        let legacy = PathBuf::from(&pd).join("DropbearWin").join("rdp");
+        if !plus.join("profile.dpapi").is_file() && legacy.join("profile.dpapi").is_file() {
+            return legacy;
+        }
+        if std::fs::create_dir_all(&plus).is_ok() {
+            return plus;
         }
     }
-    let fallback = std::env::temp_dir().join("DropbearWin").join("rdp");
+    let fallback = std::env::temp_dir().join("DropbearPlus").join("rdp");
     let _ = std::fs::create_dir_all(&fallback);
     fallback
 }

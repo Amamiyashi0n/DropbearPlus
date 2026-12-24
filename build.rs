@@ -1,51 +1,64 @@
 use std::env;
 use std::fs;
 use std::path::PathBuf;
-
 use std::process::Command;
 
 fn git(args: &[&str]) -> Option<String> {
     let output = Command::new("git").args(args).output().ok()?;
-    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 fn build_version() {
+    println!("cargo:rerun-if-env-changed=DROPBEAR_PLUS_GIT_REVISION");
     println!("cargo:rerun-if-env-changed=DROPBEAR_GIT_REVISION");
-    let revision = env::var("DROPBEAR_GIT_REVISION").unwrap_or_else(|_| {
-        // Direct Cargo builds also follow detached HEADs and linked worktrees.
-        for name in ["HEAD", "index", "packed-refs"] {
-            if let Some(path) = git(&["rev-parse", "--git-path", name]) {
-                if std::path::Path::new(&path).exists() {
+    println!("cargo:rerun-if-env-changed=DROPBEAR_ALLOW_DIRTY");
+    let revision = env::var("DROPBEAR_PLUS_GIT_REVISION")
+        .or_else(|_| env::var("DROPBEAR_GIT_REVISION"))
+        .unwrap_or_else(|_| {
+            // Direct Cargo builds also follow detached HEADs and linked worktrees.
+            for name in ["HEAD", "index", "packed-refs"] {
+                if let Some(path) = git(&["rev-parse", "--git-path", name]) {
+                    if std::path::Path::new(&path).exists() {
+                        println!("cargo:rerun-if-changed={path}");
+                    }
+                }
+            }
+            if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"]) {
+                if let Some(path) = git(&["rev-parse", "--git-path", &branch]) {
                     println!("cargo:rerun-if-changed={path}");
                 }
             }
-        }
-        if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"]) {
-            if let Some(path) = git(&["rev-parse", "--git-path", &branch]) {
+            for path in ["src", "skills", "Cargo.toml", "Cargo.lock"] {
                 println!("cargo:rerun-if-changed={path}");
             }
-        }
-        for path in ["src", "skills", "Cargo.toml", "Cargo.lock"] {
-            println!("cargo:rerun-if-changed={path}");
-        }
-        let Some(mut sha) = git(&["rev-parse", "--verify", "HEAD"]) else {
-            return "unknown".into();
-        };
-        if git(&["status", "--porcelain"]).is_some_and(|s| !s.is_empty()) {
-            sha.push_str(".dirty");
-        }
-        sha
-    });
-    if env::var("PROFILE").as_deref() == Ok("release") {
-        assert!(revision != "unknown" && !revision.ends_with(".dirty"),
-            "Commit your changes before building a release with scripts/build-cross.sh");
+            let Some(mut sha) = git(&["rev-parse", "--verify", "HEAD"]) else {
+                return "unknown".into();
+            };
+            if git(&["status", "--porcelain"]).is_some_and(|s| !s.is_empty()) {
+                sha.push_str(".dirty");
+            }
+            sha
+        });
+    let allow_dirty = env::var("DROPBEAR_ALLOW_DIRTY")
+        .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes"))
+        .unwrap_or(false);
+    if env::var("PROFILE").as_deref() == Ok("release") && !allow_dirty {
+        assert!(
+            revision != "unknown" && !revision.ends_with(".dirty"),
+            "Commit your changes before building a release (or pass --allow-dirty / DROPBEAR_ALLOW_DIRTY=1 for local dev builds)"
+        );
     }
     let sha = revision.strip_suffix(".dirty").unwrap_or(&revision);
     let metadata = if sha == "unknown" {
         "unknown".to_owned()
     } else {
-        assert!(matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()),
-                "DROPBEAR_GIT_REVISION must contain a full Git commit hash");
+        assert!(
+            matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()),
+            "DROPBEAR_PLUS_GIT_REVISION must contain a full Git commit hash"
+        );
         format!("{}{}", &sha[..8], if revision == sha { "" } else { ".dirty" })
     };
     println!("cargo:rustc-env=DROPBEAR_GIT_COMMIT={sha}");
@@ -124,7 +137,9 @@ fn embed_copyparty_web(manifest_dir: &PathBuf, out_dir: &PathBuf) {
     // Build combined sha512.hw.js worker (crypto.subtle + asmCrypto SHA-512 fallback over plain HTTP).
     let ac_gz = fs::read(web_dir.join("deps/sha512.ac.js.gz")).expect("failed to read sha512.ac.js.gz");
     let mut ac_raw = String::new();
-    GzDecoder::new(&ac_gz[..]).read_to_string(&mut ac_raw).expect("failed to decode sha512.ac.js.gz");
+    GzDecoder::new(&ac_gz[..])
+        .read_to_string(&mut ac_raw)
+        .expect("failed to decode sha512.ac.js.gz");
     let worker_src = fs::read_to_string(web_dir.join("w.hash.js")).expect("failed to read w.hash.js");
     let combined = format!(
         "{ac_raw}\nvar hashwasm = {{ sha512: function(u8) {{ var b = asmCrypto.Sha512.bytes(u8); var h = ''; for (var i = 0; i < b.length; i++) h += ('0' + b[i].toString(16)).slice(-2); return Promise.resolve(h); }} }};\n{worker_src}\n"
@@ -167,16 +182,19 @@ fn main() {
     let m_str = manifest_dir.to_string_lossy();
     if m_str.starts_with("/mnt/") && out_dir.starts_with(&manifest_dir) {
         println!(
-            "cargo:warning=Detected NTFS repo-local ./target build under WSL; use './scripts/build-cross.sh --test-only' or export CARGO_TARGET_DIR=~/.cache/dropbear-win/target to keep a single build cache."
+            "cargo:warning=Detected NTFS repo-local ./target build under WSL; use './scripts/build.sh --test-only' or export CARGO_TARGET_DIR=~/.cache/dropbear-plus/target to keep a single build cache."
         );
     }
 
+    println!("cargo:rerun-if-env-changed=DROPBEAR_PLUS_WSL_BRIDGE");
     println!("cargo:rerun-if-env-changed=DROPBEAR_WSL_BRIDGE");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        if let Some(path) = env::var_os("DROPBEAR_WSL_BRIDGE") {
+        if let Some(path) = env::var_os("DROPBEAR_PLUS_WSL_BRIDGE")
+            .or_else(|| env::var_os("DROPBEAR_WSL_BRIDGE"))
+        {
             let bridge = PathBuf::from(path);
             println!("cargo:rerun-if-changed={}", bridge.display());
-            fs::copy(&bridge, &out_bin).expect("failed to embed DROPBEAR_WSL_BRIDGE");
+            fs::copy(&bridge, &out_bin).expect("failed to embed wsl-bridge");
             println!("cargo:rustc-cfg=has_embedded_wsl_bridge");
             return;
         }

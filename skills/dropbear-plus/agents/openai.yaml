@@ -1,0 +1,6 @@
+interface:
+  display_name: "DropbearPlus"
+  short_description: "Cross-platform (Windows & Linux) SSH with native qjs, copyparty, MCP and Windows CUA"
+  default_prompt: "Use $dropbear-plus to read the remote topic index, select the relevant reference and verify the host OS and session before acting."
+policy:
+  allow_implicit_invocation: true

@@ -1,52 +1,49 @@
-# DropbearWin — Operations, Build & Dual-Host Verification Runbook
+# DropbearPlus — Operations, Build & Dual-Platform Verification Runbook
 
 ## 1. Execution Stack Priority
 
 1. **`[TIER 1 — PRIMARY]` Built-in `qjs` (`dropbear_qjs` / `qjs -`)**:
-   - Primary engine for file I/O (`fs.readFile`, `fs.writeFile`, `fs.writeAtomic`), JSON/TOML/Base64/SHA-256, TCP/UDP/WinHTTP `fetch`, and exact-argv cross-session process orchestration (`proc.exec`, `proc.spawn`, `proc.sessions`).
-2. **`[TIER 2 — SECONDARY]` `wsl-bridge` (`dropbear_wsl` / `wsl-bash`)**:
-   - Linux/POSIX toolchains (`git`, `cargo`, `x86_64-w64-mingw32-gcc`, `i686-w64-mingw32-gcc`, `sshpass`, POSIX pipelines).
-3. **`[TIER 3 — FALLBACK ONLY]` Windows Shell (`dropbear_exec` / `cmd.exe` / `powershell.exe`)**:
-   - Last-resort fallback strictly for Windows-proprietary COM/WMI/SCM tools.
+   - Cross-platform engine for file I/O (`fs.readFile`, `fs.writeFile`, `fs.writeAtomic`), JSON/TOML/Base64/SHA-256, TCP/UDP/HTTP/HTTPS (`WinHTTP` on Windows, `rustls` TLS 1.2/1.3 on Linux), and exact-argv process orchestration (`proc.exec`, `proc.spawn`, `proc.sessions`).
+2. **`[TIER 2 — WINDOWS WSL]` `wsl-bridge` (`dropbear_wsl` / `wsl-bash`, Windows-only)**:
+   - Linux/POSIX toolchains on Windows hosts.
+3. **`[TIER 2 Linux / TIER 3 Windows]` Host Shell (`dropbear_exec`)**:
+   - Linux: native POSIX shell (`bash`/`sh`/`zsh`).
+   - Windows: `cmd.exe` / `powershell.exe` fallback for Windows-specific tools.
 
-## 2. Single-Cache Build & Unit Test Pipeline (`192.168.30.144`)
+## 2. Unified Single-Cache Build & Unit Test Pipeline
 
-All host unit tests (`cargo test --bins`), `vendor/wsl-bridge`, and `dropbear-win` (`x64` + `x86`) share **one unified Cargo cache** at `${DROPBEAR_BUILD_ROOT:-~/.cache/dropbear-win}/target`.
-- Never run bare `cargo test` / `cargo build` directly on the NTFS repo path without `scripts/build-cross.sh`, which prevents multi-GB duplicate `./target` caches on `/mnt/c`.
-- `scripts/build-cross.sh` automatically sweeps any stray duplicate cache directories (`./target`, `vendor/wsl-bridge/target`, legacy `wsl-bridge-target` / `test-target`) and prunes superseded crate build hashes.
+All host unit tests (`cargo test --lib --bins`), Linux targets (`linux-x64`, `linux-arm64`), `vendor/wsl-bridge`, and Windows targets (`win-x64`, `win-x86`) share **one unified Cargo cache** at `${DROPBEAR_PLUS_BUILD_ROOT:-~/.cache/dropbear-plus}/target`.
 
 ```bash
-# WSL: host unit tests only (reuses unified ~/.cache/dropbear-win/target)
-./scripts/build-cross.sh --test-only
+# Host unit tests only
+./scripts/build.sh --test-only
 
-# WSL: host unit tests + full release cross-build (x64 and x86 only in dist/, WSL bridge embedded)
-./scripts/build-cross.sh --test
+# Host unit tests + Linux x64 release binary (static musl if musl-gcc present, else gnu)
+./scripts/build.sh --test --target linux-x64
 
-# Fast x64-only incremental build reusing the cached WSL bridge when available
-./scripts/build-cross.sh --architecture x64 --no-wsl-bridge
+# Host unit tests + full Linux + Windows release build
+./scripts/build.sh --test --target all
+
+# Local dev build without committing first
+./scripts/build.sh --target linux-x64 --allow-dirty
 ```
 
 ```powershell
-# Windows PowerShell wrapper (delegates to scripts/build-cross.sh via wsl-bridge.exe)
+# Windows PowerShell wrapper (delegates to scripts/build.sh via WSL)
 powershell -ExecutionPolicy Bypass -File scripts/build-via-wsl.ps1 -TestOnly
-powershell -ExecutionPolicy Bypass -File scripts/build-via-wsl.ps1 -Test -Architecture all -Deploy
+powershell -ExecutionPolicy Bypass -File scripts/build-via-wsl.ps1 -Test -Target all -Deploy
 ```
 
-## 3. Zero-Downtime Hot-Upgrade & CLI Shims
+## 3. Zero-Downtime Hot-Upgrade
 
-Both `192.168.30.144` and `192.168.30.110` run `DropbearWin` in `Supervisor + Worker` mode:
+- **Linux**: Unix `SOCK_SEQPACKET` + `SCM_RIGHTS` FD passing (`--supervisor`, `--hot-status`, `--hot-reload`, `--hot-upgrade <new_bin>`), managed by `systemd` (`--install-autostart` / `--uninstall`).
+- **Windows**: Named Pipe + `WSADuplicateSocketW` (`--service`, `--hot-status`, `--hot-reload`, `--hot-upgrade <new_exe>`), managed by Windows SCM.
 
-```cmd
-"C:\Program Files\DropbearWin\dropbear-win-x64.exe" --hot-upgrade dist\dropbear-win-x64.exe
-"C:\Program Files\DropbearWin\dropbear-win-x64.exe" --hot-status
-```
+## 4. Verification Discipline
 
-- `--hot-upgrade` and `--install-autostart` atomically synchronize `C:\Program Files\DropbearWin\dropbear-win-x64.exe`, 7 NTFS hardlink `.exe` shims (`runas-user.exe`, `bg.exe`, `qjs.exe`, `cua.exe`, `cua-mcp.exe`, `rdp.exe`, `screenshot.exe`), and 8 `.cmd` wrappers.
-
-## 4. Two-Tier E2E Verification Discipline
-
-1. **Tier-1 Zero-GUI Local Loopback E2E (safe on `192.168.30.144`)**:
-   - `python tests\e2e_native.py dist\dropbear-win-x64.exe` (ephemeral loopback port + sandboxed `DROPBEAR_RDP_STATE_DIR`, zero GUI actions).
-2. **Tier-2 Isolated-Session Live RDP + Desktop CUA + Overlay + CDP E2E (`14` checks, `192.168.30.110` ONLY)**:
-   - Set `RDP_E2E_PASS` in the isolated environment, then run `node tests\live\e2e_cua_rdp_live.js --user <isolated_user>`.
-   - Never execute GUI/mouse/keyboard/overlay/RDP-logon tests on `192.168.30.144`, never disturb `Session 2` (`zcode`) or `Session 5` (`agent`) on `110`, and always verify `0` residual sessions/daemons after teardown.
+1. **Cross-Platform Loopback E2E (Linux & Windows, zero GUI actions)**:
+   - `python3 tests/e2e_native.py dist/dropbear-plus-linux-x64-*`
+   - `python3 tests/e2e_cua_stdio.py dist/dropbear-plus-linux-x64-*`
+   - Windows: `python tests\e2e_native.py dist\dropbear-plus-windows-x64-*.exe`
+2. **Windows Live CUA / RDP E2E (Windows isolated session ONLY)**:
+   - `node tests\live\e2e_cua_rdp_live.js --user <isolated_user>`

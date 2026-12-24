@@ -6,6 +6,7 @@
 /vendor/wsl-bridge/target/
 /vendor/copyparty/
 /release-notes.md
+/dropbear-plus-data/
 /dropbear-win-data/
 
 # Python / editor / local state

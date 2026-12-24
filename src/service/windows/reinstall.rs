@@ -1,7 +1,10 @@
 //! Stage SSH identity before stopping the service. Both sides of every rename
 //! stay in the protected data directory, including the rollback copies.
-use super::{install_cleanup::direct_entry, migrate_data_files_strict, paths_equivalent};
-use super::{InstallOptions, ServiceInstallState, DEFAULT_SERVICE_NAME};
+use super::install_cleanup::direct_entry;
+use crate::service::{
+    migrate_data_files_strict, paths_equivalent, InstallOptions, ServiceInstallState,
+    DEFAULT_SERVICE_NAME,
+};
 use crate::account::AccountStore;
 use std::{fs, io, path::{Path, PathBuf}};
 
@@ -17,7 +20,7 @@ fn regular(path: &Path) -> io::Result<bool> {
     }
 }
 
-pub(super) struct Replacement {
+pub(crate) struct Replacement {
     target: PathBuf,
     stage: PathBuf,
     previous: Vec<&'static str>,
@@ -27,7 +30,7 @@ pub(super) struct Replacement {
 impl Replacement {
     // A removed SCM registration can leave the entire SSH identity behind.
     // Replace the data transactionally, without trying to delete a missing service.
-    pub(super) fn for_install(
+    pub(crate) fn for_install(
         state: ServiceInstallState,
         opts: &InstallOptions,
         source: &Path,
@@ -55,7 +58,7 @@ impl Replacement {
         }
     }
 
-    pub(super) fn prepare(source: &Path, target: &Path) -> Result<Self, String> {
+    pub(crate) fn prepare(source: &Path, target: &Path) -> Result<Self, String> {
         if paths_equivalent(source, target) {
             return Err("Reinstall requires a separate portable account directory".into());
         }
@@ -78,7 +81,7 @@ impl Replacement {
         Ok(tx)
     }
 
-    pub(super) fn apply(&mut self) -> io::Result<()> {
+    pub(crate) fn apply(&mut self) -> io::Result<()> {
         for name in IDENTITY {
             let dst = self.target.join(name);
             if regular(&dst)? {
@@ -94,7 +97,7 @@ impl Replacement {
         Ok(())
     }
 
-    pub(super) fn rollback(&mut self) -> io::Result<()> {
+    pub(crate) fn rollback(&mut self) -> io::Result<()> {
         while let Some(&name) = self.installed.last() {
             fs::rename(self.target.join(name), self.stage.join(name))?;
             self.installed.pop();
@@ -106,7 +109,7 @@ impl Replacement {
         Ok(())
     }
 
-    pub(super) fn commit(mut self) -> io::Result<()> {
+    pub(crate) fn commit(mut self) -> io::Result<()> {
         // Commit before retiring backups. A cleanup failure must never revert
         // part of the identity while the new server is running.
         self.installed.clear();

@@ -1,6 +1,0 @@
-interface:
-  display_name: "DropbearWin"
-  short_description: "Windows SSH with native qjs scripting and CUA"
-  default_prompt: "Use $dropbear-win to read the remote topic index, select the relevant reference and verify the Windows session before acting."
-policy:
-  allow_implicit_invocation: true

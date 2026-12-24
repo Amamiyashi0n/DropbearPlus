@@ -1,10 +1,11 @@
+use crate::core::version;
 use crate::platform::sysinfo;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::env;
 
-pub const SERVER_VERSION: &str = concat!("DropbearWin-", env!("CARGO_PKG_VERSION"), ".git", env!("DROPBEAR_BUILD_META"));
-pub const EMBEDDED_SKILL_MD: &str = include_str!("../../skills/dropbear-win/SKILL.md");
+pub const SERVER_VERSION: &str = version::SERVER_VERSION;
+pub const EMBEDDED_SKILL_MD: &str = include_str!("../../skills/dropbear-plus/SKILL.md");
 pub const EMBEDDED_WSL_SKILL_MD: &str =
     include_str!("../../vendor/wsl-bridge/skills/wsl-bridge/SKILL.md");
 pub const EMBEDDED_MCP_JSON: &str = include_str!("agent-mcp.json");
@@ -31,12 +32,20 @@ pub fn agent_banner() -> String {
     } else {
         ""
     };
+    let platform_caps = if cfg!(windows) {
+        " | runas-user | screenshot | cua | rdp | bg"
+    } else {
+        " | runas-user | bg | hot-upgrade"
+    };
 
     format!(
-        "\r\n[{ver}] rust | copyparty(recommended HTTP/WebDAV/up2k transfer) | SFTP/SCP(-z) | >7.5KB auto-stage | qjs(script-first) | mcp | runas-user | screenshot | cua | rdp | bg | dropbear-exec-v1{wsl_cap}\r\n\
+        "\r\n[{ver}] {os}/{arch} | copyparty(recommended HTTP/WebDAV/up2k transfer) | SFTP/SCP(-z) | qjs(script-first) | mcp{platform_caps} | dropbear-exec-v1{wsl_cap}\r\n\
 Tools: {tools}\r\n\
-Probe: __dropbear_win_probe__ | __dropbear_win_index__ | __dropbear_win_guide__ | __dropbear_win_skill__ | __dropbear_win_manifest__ | sysinfo | toolsinfo{wsl_probe}\r\n",
+Probe: __dropbear_plus_probe__ | __dropbear_plus_index__ | __dropbear_plus_guide__ | __dropbear_plus_skill__ | __dropbear_plus_manifest__ | sysinfo | toolsinfo{wsl_probe}\r\n",
         ver = SERVER_VERSION,
+        os = version::PLATFORM_OS,
+        arch = version::PLATFORM_ARCH,
+        platform_caps = platform_caps,
         wsl_cap = wsl_cap,
         tools = tools,
         wsl_probe = wsl_probe,
@@ -47,24 +56,28 @@ pub fn manifest_value() -> Value {
     json!({
         "schema_version": 2,
         "server_version": SERVER_VERSION,
-        "git_commit": env!("DROPBEAR_GIT_COMMIT"),
+        "git_commit": version::GIT_COMMIT,
+        "os": version::PLATFORM_OS,
+        "arch": version::PLATFORM_ARCH,
         "embedded": true,
         "storage": "in-binary",
-        "index_command": "__dropbear_win_index__",
+        "index_command": "__dropbear_plus_index__",
         "index_uri": "dropbear://index",
         "index_sha256": sha256_hex(skill_index::index()),
         "skill_sha256": sha256_hex(EMBEDDED_SKILL_MD),
         "mcp_sha256": sha256_hex(EMBEDDED_MCP_JSON),
         "wsl_bridge_skill_sha256": sha256_hex(EMBEDDED_WSL_SKILL_MD),
-        "manifest_command": "__dropbear_win_manifest__",
-        "guide_command": "__dropbear_win_guide__",
-        "skill_command": "__dropbear_win_skill__",
-        "mcp_command": "__dropbear_win_mcp__",
-        "mcp_serve_command": "__dropbear_win_mcp_serve__",
-        "cua_mcp_serve_command": "__dropbear_win_cua_mcp_serve__",
+        "manifest_command": "__dropbear_plus_manifest__",
+        "guide_command": "__dropbear_plus_guide__",
+        "skill_command": "__dropbear_plus_skill__",
+        "mcp_command": "__dropbear_plus_mcp__",
+        "mcp_serve_command": "__dropbear_plus_mcp_serve__",
+        "cua_mcp_serve_command": "__dropbear_plus_cua_mcp_serve__",
+        "legacy_command_prefix": "__dropbear_win_",
         "mcp_cli": "--mcp",
         "cua_mcp_cli": "--cua-mcp",
         "cua_overlay_cli": "--cua-overlay-daemon",
+        "cua_supported": version::CUA_SUPPORTED,
         "cua_repl_tools": ["js", "js_reset", "js_add_node_module_dir", "turn_ended"],
         "wsl_bridge_skill_command": "wsl-bridge skill",
         "refresh": "Reload when sha256 changes"
@@ -81,11 +94,19 @@ pub fn probe_json(ssh_user: &str, shell_backend: &str, port: u16) -> String {
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
     let wsl_avail = sysinfo::wsl_bridge_available();
+    let is_windows = cfg!(windows);
+    let identity_rule = if is_windows {
+        "SSH user is auth label; exec inherits server Windows token"
+    } else {
+        "SSH user is auth label; exec inherits server POSIX UID/GID"
+    };
     let mut obj = json!({
         "version": 2,
         "agent_context_version": 1,
         "implementation": "rust",
-        "os": "windows",
+        "os": version::PLATFORM_OS,
+        "arch": version::PLATFORM_ARCH,
+        "service_manager": version::service_manager_name(),
         "shell": shell_backend,
         "pty": false,
         "transport": "pipes",
@@ -96,15 +117,17 @@ pub fn probe_json(ssh_user: &str, shell_backend: &str, port: u16) -> String {
         "exec_protocols": [1, 2],
         "exec_protocol_default": 2,
         "exec_subsystem": "dropbear-exec-v1",
-        "posix_shell": false,
+        "posix_shell": !is_windows,
         "default_port": port,
         "ssh_auth_user": ssh_user,
+        "host_user": sec.host_user,
         "windows_user": sec.windows_user,
+        "privileged": sec.is_privileged,
         "access_token": sec.access_token,
         "server_executable": exe,
         "session_id": sec.session_id,
-        "identity_rule": "SSH user is auth label; exec inherits server Windows token",
-        "agent_guide_command": "__dropbear_win_guide__",
+        "identity_rule": identity_rule,
+        "agent_guide_command": "__dropbear_plus_guide__",
         "system_query_commands": ["uname", "sysinfo", "cpuinfo", "meminfo", "diskinfo", "toolsinfo"],
         "script_staging": true,
         "qjs": true,
@@ -115,10 +138,11 @@ pub fn probe_json(ssh_user: &str, shell_backend: &str, port: u16) -> String {
         "bg_detach": true,
         "path_refreshed": true,
         "desktop_launch": {
+            "supported": is_windows,
             "command": "--desktop-launch",
             "target": "active-or-explicit-session",
             "token": "selected-session-user",
-            "arbitrary_session": true,
+            "arbitrary_session": is_windows,
             "session_option": "--session",
             "user_check_option": "--expect-user",
             "requires_logged_on_user": true,
@@ -130,39 +154,100 @@ pub fn probe_json(ssh_user: &str, shell_backend: &str, port: u16) -> String {
         "agent_discovery": manifest_value(),
     });
     if let Some(m) = obj.as_object_mut() {
-        m.insert("execution_tiers".to_string(), json!(["qjs", "wsl-bridge", "windows-shell"]));
+        if !is_windows {
+            m.insert("linux_user".to_string(), Value::String(sec.host_user.clone()));
+            if let Some(uid) = sec.uid {
+                m.insert("uid".to_string(), json!(uid));
+            }
+            if let Some(gid) = sec.gid {
+                m.insert("gid".to_string(), json!(gid));
+            }
+        }
+        let tiers = if is_windows {
+            json!(["qjs", "wsl-bridge", "windows-shell"])
+        } else {
+            json!(["qjs", "posix-shell"])
+        };
+        m.insert("execution_tiers".to_string(), tiers);
         match crate::exec::default_token_policy() {
             Ok(policy) => m.insert("default_token_policy".to_string(), Value::String(policy)),
             Err(e) => m.insert("default_token_policy_error".to_string(), Value::String(e)),
         };
-        m.insert("system_override".to_string(), Value::String("--system <cmd>".to_string()));
-        let shims: Vec<_> = crate::service::CLI_SHIM_EXES.iter().copied()
-            .chain(crate::service::CLI_SHIM_CMDS.iter().map(|(name, _)| *name)).collect();
-        m.insert("cli_shims".to_string(), json!(shims));
+        m.insert(
+            "system_override".to_string(),
+            Value::String("--system <cmd>".to_string()),
+        );
+        m.insert("cli_shims".to_string(), json!(crate::service::active_cli_shims()));
         m.insert("cua_mcp_embedded".to_string(), Value::Bool(true));
         m.insert("copyparty".to_string(), Value::Bool(true));
-        m.insert("copyparty_version".to_string(), Value::String(crate::copyparty::config::COPYPARTY_COMPAT_VERSION.to_string()));
-        m.insert("copyparty_command".to_string(), Value::String("copyparty [args...]".to_string()));
+        m.insert(
+            "copyparty_version".to_string(),
+            Value::String(crate::copyparty::config::COPYPARTY_COMPAT_VERSION.to_string()),
+        );
+        m.insert(
+            "copyparty_command".to_string(),
+            Value::String("copyparty [args...]".to_string()),
+        );
         m.insert("scp_compressed".to_string(), Value::Bool(true));
-        m.insert("scp_compression".to_string(), Value::String("gzip-stage".to_string()));
-        m.insert("transfer_preference".to_string(), Value::String("copyparty (embedded HTTP/WebDAV/up2k/zip, recommended); fallback: scp -z / scp -O -C / sftp".to_string()));
+        m.insert(
+            "scp_compression".to_string(),
+            Value::String("gzip-stage".to_string()),
+        );
+        m.insert(
+            "transfer_preference".to_string(),
+            Value::String(
+                "copyparty (embedded HTTP/WebDAV/up2k/zip, recommended); fallback: scp -z / scp -O -C / sftp"
+                    .to_string(),
+            ),
+        );
         m.insert("hot_upgrade".to_string(), Value::Bool(true));
-        m.insert("session_screenshot".to_string(), Value::Bool(true));
-        m.insert("cua".to_string(), Value::Bool(true));
-        m.insert("rdp_bootstrap".to_string(), Value::Bool(true));
-        m.insert("rdp_autologon_configured".to_string(), Value::Bool(crate::rdp::has_saved_profile()));
-        m.insert("cua_overlay".to_string(), Value::Bool(true));
+        m.insert("session_screenshot".to_string(), Value::Bool(is_windows));
+        m.insert("cua".to_string(), Value::Bool(is_windows));
+        m.insert("cua_desktop_control".to_string(), Value::Bool(is_windows));
+        m.insert("rdp_bootstrap".to_string(), Value::Bool(is_windows));
+        m.insert(
+            "rdp_autologon_configured".to_string(),
+            Value::Bool(is_windows && crate::rdp::has_saved_profile()),
+        );
+        m.insert("cua_overlay".to_string(), Value::Bool(is_windows));
         m.insert("cua_repl_mcp".to_string(), Value::Bool(true));
-        m.insert("cua_actions".to_string(), json!(["sessions", "state", "apps", "windows", "ax", "ax-shot", "focus", "maximize", "minimize", "restore", "close", "screenshot", "move", "click", "drag", "scroll", "paste", "clipboard", "type", "key", "set-value", "secondary", "launch", "browsers", "tabs", "new-tab", "turn-ended"]));
-        m.insert("rdp_command".to_string(), Value::String("rdp [status|ensure|suppress|resume|disconnect|save-profile|get-profile|clear-profile] [--user <u>] [--password-stdin] [--size <WxH>]".to_string()));
-        m.insert("screenshot_command".to_string(), Value::String("screenshot [--active|--session <id>|--user <u>] [--out <file.png>] [--primary|--region x,y,w,h] [--max-width <px>] [--base64]".to_string()));
+        if is_windows {
+            m.insert(
+                "cua_actions".to_string(),
+                json!([
+                    "sessions", "state", "apps", "windows", "ax", "ax-shot", "focus", "maximize",
+                    "minimize", "restore", "close", "screenshot", "move", "click", "drag",
+                    "scroll", "paste", "clipboard", "type", "key", "set-value", "secondary",
+                    "launch", "browsers", "tabs", "new-tab", "turn-ended"
+                ]),
+            );
+            m.insert(
+                "rdp_command".to_string(),
+                Value::String(
+                    "rdp [status|ensure|suppress|resume|disconnect|save-profile|get-profile|clear-profile] [--user <u>] [--password-stdin] [--size <WxH>]"
+                        .to_string(),
+                ),
+            );
+            m.insert(
+                "screenshot_command".to_string(),
+                Value::String(
+                    "screenshot [--active|--session <id>|--user <u>] [--out <file.png>] [--primary|--region x,y,w,h] [--max-width <px>] [--base64]"
+                        .to_string(),
+                ),
+            );
+        }
         if let Ok(sessions) = crate::win_runas::list_sessions() {
-            let arr: Vec<Value> = sessions.into_iter().map(|s| json!({
-                "session_id": s.session_id,
-                "domain": s.domain,
-                "username": s.username,
-                "state": s.state,
-            })).collect();
+            let arr: Vec<Value> = sessions
+                .into_iter()
+                .map(|s| {
+                    json!({
+                        "session_id": s.session_id,
+                        "domain": s.domain,
+                        "username": s.username,
+                        "state": s.state,
+                    })
+                })
+                .collect();
             m.insert("logged_on_sessions".to_string(), Value::Array(arr));
         }
     }
@@ -184,27 +269,43 @@ pub fn probe_json(ssh_user: &str, shell_backend: &str, port: u16) -> String {
 pub fn guide_markdown(ssh_user: &str, shell_backend: &str, port: u16) -> String {
     let sec = sysinfo::runtime_security();
     let sftp_dir = crate::ssh::sftp::default_transfer_dir();
-    let policy = crate::exec::default_token_policy().unwrap_or_else(|e| format!("unavailable: {}", e));
+    let policy =
+        crate::exec::default_token_policy().unwrap_or_else(|e| format!("unavailable: {}", e));
+    let http_backend = if cfg!(windows) {
+        "WinHTTP"
+    } else {
+        "rustls TLS 1.2/1.3"
+    };
+    let extra_tiers = if cfg!(windows) {
+        "2. **Tier 2: `wsl-bridge` / `dropbear_wsl`** — Linux/POSIX tooling (`git`, `cargo`, pipelines). Check `wsl-bridge status`.\n\
+         3. **Tier 3: `dropbear_exec` / Windows shell** — Windows-only COM/WMI/SCM and shell commands.\n\
+         Built-ins & shims: `copyparty` (recommended transfer: HTTP/WebDAV/up2k/zip), `runas-user`, `bg`, `rdp`, `cua`, `screenshot` (`--format jpeg --include-overlay`), `--mcp`, `--cua-mcp`, `scp -z` (SSH fallback).\n"
+    } else {
+        "2. **Tier 2: `dropbear_exec` / POSIX shell** — Native Linux shell (`bash`/`sh`) commands, pipelines, `systemd`, `git`, `cargo`.\n\
+         Built-ins & shims: `copyparty` (recommended transfer: HTTP/WebDAV/up2k/zip), `runas-user`, `bg` (setsid detach), `--hot-upgrade` (SCM_RIGHTS zero-downtime), `--mcp`, `scp -z` (SSH fallback). Note: CUA desktop/RDP/screenshot control is currently Windows-only.\n"
+    };
     format!(
-        "# DropbearWin ({ver})\n\
-Context: ssh_user=`{ssh_user}` | win_user=`{win_user}` | token=`{token}` (policy=`{policy}`, override=`--system <cmd>`) | session=`{sid}` | shell=`{shell}` | port=`{port}` | sftp_dir=`{sftp_dir}`\n\
-Discover: `__dropbear_win_index__`, `__dropbear_win_probe__`, `__dropbear_win_manifest__`, `__dropbear_win_skill__`, `__dropbear_win_mcp__`\n\
+        "# DropbearPlus ({ver}, {os}/{arch})\n\
+Context: ssh_user=`{ssh_user}` | host_user=`{host_user}` | token=`{token}` (policy=`{policy}`, override=`--system <cmd>`) | session=`{sid}` | shell=`{shell}` | port=`{port}` | sftp_dir=`{sftp_dir}`\n\
+Discover: `__dropbear_plus_index__`, `__dropbear_plus_probe__`, `__dropbear_plus_manifest__`, `__dropbear_plus_skill__`, `__dropbear_plus_mcp__` (legacy `__dropbear_win_*__` aliases supported)\n\
 1. **Tier 1: `qjs` / `dropbear_qjs`** — in-process scripting. CLI `-e`, `-p`, file or stdin. `-m` / `.mjs`: ESM, dynamic `import()` and top-level `await`. CJS `require`: `path`, `child_process`, relative `.js`/`.json`, `node_modules`. Import `qjs:std`, `qjs:os`, `qjs:bjson` or expose them with `--std`.\n\
    - `fs`: atomic writes, raw bytes, `open/read/write/seek/fstat/fsync/close`, `walk`/`glob`. `proc`: `exec`, `spawn`, `sessions`, `pid`, `kill`. `env`: `get`, `set`, `unset`, `cwd`, `chdir`.\n\
-   - Concurrent `fetch` via WinHTTP, `URL`/`URLSearchParams`, `TextEncoder`/`TextDecoder`, `crypto`, `sleep`, timers. Also `net`, `http`, `hash`, `base64`, `cua`, `sky` (`@oai/sky`), `nodeRepl`.\n\
+   - Concurrent `fetch` via {http_backend}, `URL`/`URLSearchParams`, `TextEncoder`/`TextDecoder`, `crypto`, `sleep`, timers. Also `net`, `http`, `hash`, `base64`, `nodeRepl`.\n\
    - MCP options: `module`, `script`, `std`, `include`, `env`, `memory_limit`, `stack_size`. See `tools/list` or `qjs --help`.\n\
-2. **Tier 2: `wsl-bridge` / `dropbear_wsl`** — Linux/POSIX tooling (`git`, `cargo`, pipelines). Check `wsl-bridge status`.\n\
-3. **Tier 3: `dropbear_exec` / Windows shell** — Windows-only COM/WMI/SCM and shell commands.\n\
-Built-ins & shims: `copyparty` (recommended transfer: HTTP/WebDAV/up2k/zip), `runas-user`, `bg`, `rdp`, `cua`, `screenshot` (`--format jpeg --include-overlay`), `--mcp`, `--cua-mcp`, `scp -z` (SSH fallback).\n",
+{extra_tiers}",
         ver = SERVER_VERSION,
+        os = version::PLATFORM_OS,
+        arch = version::PLATFORM_ARCH,
         ssh_user = ssh_user,
-        win_user = sec.windows_user,
+        host_user = sec.host_user,
         token = sec.access_token,
         policy = policy,
         sid = sec.session_id,
         shell = shell_backend,
         port = port,
         sftp_dir = sftp_dir.display(),
+        http_backend = http_backend,
+        extra_tiers = extra_tiers,
     )
 }
 
@@ -218,11 +319,16 @@ mod tests {
         assert_eq!(m["schema_version"], 2);
         assert_eq!(m["embedded"], true);
         assert_eq!(m["storage"], "in-binary");
+        assert_eq!(m["os"], std::env::consts::OS);
+        assert_eq!(m["cua_supported"], cfg!(windows));
         assert_eq!(m["skill_sha256"].as_str().unwrap().len(), 64);
         assert_eq!(m["wsl_bridge_skill_sha256"].as_str().unwrap().len(), 64);
 
-        let p: Value = serde_json::from_str(&probe_json("tester", "cmd", 22222)).unwrap();
+        let p: Value = serde_json::from_str(&probe_json("tester", "bash", 22222)).unwrap();
         assert_eq!(p["implementation"], "rust");
+        assert_eq!(p["os"], std::env::consts::OS);
+        assert_eq!(p["posix_shell"], cfg!(not(windows)));
+        assert_eq!(p["cua"], cfg!(windows));
         assert_eq!(p["qjs"], true);
         assert_eq!(p["sftp"], true);
         assert_eq!(p["exec_subsystem"], "dropbear-exec-v1");
@@ -230,7 +336,7 @@ mod tests {
 
         let b = agent_banner();
         assert!(b.len() < 600, "banner too verbose: {} bytes", b.len());
-        let g = guide_markdown("tester", "cmd", 22222);
+        let g = guide_markdown("tester", "bash", 22222);
         assert!(g.len() < 2200, "guide too verbose: {} bytes", g.len());
     }
 }

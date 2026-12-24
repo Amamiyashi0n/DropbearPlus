@@ -1,86 +1,47 @@
-# DropbearWin 仓库目录树
+# DropbearPlus 仓库目录结构与维护入口
 
-[项目首页](../README.md) · [远程发现与 MCP](agent-mcp.md) · [Rust CUA](cua-rust.md) · [Windows 服务](windows-service.md)
+[项目首页](../README.md) · [原生 MCP](agent-mcp.md) · [Linux 服务](linux-service.md) · [Windows 服务](windows-service.md) · [Windows CUA](cua-windows.md)
 
-## 按任务查找
+## 按功能查找
 
-| 要修改的功能 | 入口 | 相关文件 |
+| 功能模块 | 主入口 | 相关文件 |
 | --- | --- | --- |
-| 主程序参数、内嵌 CUA 启动 | [main.rs](../src/main.rs) | [共享库及兼容导出](../src/lib.rs) · [CUA 参数分发](../src/cua/entry.rs) |
-| SSH 登录、会话和子系统 | [server.rs](../src/ssh/server.rs) | [认证](../src/ssh/account.rs) · [命令分发](../src/ssh/exec.rs) · [结构化执行](../src/ssh/dbx.rs) |
-| 传输和默认目录 | [sftp.rs](../src/ssh/sftp.rs) | [SCP 与压缩传输](../src/ssh/scp.rs) |
-| 远程 Skill 和主题 | [主说明](../skills/dropbear-win/SKILL.md) · [主题文档](../skills/dropbear-win/references/) | [索引注册](../src/agent/skill_index.rs) · [发现与摘要](../src/agent/mod.rs) |
-| MCP 工具和资源 | [请求处理](../src/agent/mcp.rs) | [嵌入式描述](../src/agent/agent-mcp.json) · [协议参考](../skills/dropbear-win/references/mcp.md) |
-| 桌面与浏览器 | [CUA 调度](../src/cua/mod.rs) | [辅助功能树](../src/cua/ax.rs) · [CDP](../src/cua/cdp.rs) · [遮罩](../src/cua/overlay.rs) · [截图](../src/cua/screenshot.rs) · [RDP](../src/cua/rdp.rs) |
-| 脚本与持久会话 | [QuickJS](../src/qjs/mod.rs) · [CUA REPL](../src/qjs/cua_repl.rs) | [模块加载](../src/qjs/modules.rs) · [宿主接口](../src/qjs/host.rs) · [脚本 I/O](../src/qjs/io.rs) · [网络](../src/qjs/net.rs) · [内嵌 JS](../src/qjs/js/) |
-| 安装、升级、卸载 | [Windows 服务](../src/service/mod.rs) | [重装与身份恢复](../src/service/reinstall.rs) · [旧文件识别](../src/service/install_cleanup.rs) · [热升级](../src/service/hot_upgrade.rs) |
-| Windows 运行环境 | [系统信息](../src/platform/sysinfo.rs) | [用户会话](../src/platform/win_runas.rs) · [WSL 监管](../src/platform/wsl.rs) |
+| 核心版本与跨平台路径 | [core/version.rs](../src/core/version.rs) | [core/paths.rs](../src/core/paths.rs) |
+| CLI 参数与 Shim 路由 | [cli/mod.rs](../src/cli/mod.rs) | [main.rs](../src/main.rs) · [lib.rs](../src/lib.rs) |
+| SSH 登录、Shell、执行与子系统 | [ssh/server.rs](../src/ssh/server.rs) | [ssh/account.rs](../src/ssh/account.rs) · [ssh/exec.rs](../src/ssh/exec.rs) · [ssh/dbx.rs](../src/ssh/dbx.rs) |
+| 文件传输（SFTP/SCP/copyparty） | [copyparty/mod.rs](../src/copyparty/mod.rs) | [ssh/sftp.rs](../src/ssh/sftp.rs) · [ssh/scp.rs](../src/ssh/scp.rs) |
+| OS 抽象层（监控与进程/会话） | [platform/sysinfo.rs](../src/platform/sysinfo.rs) · [platform/proc.rs](../src/platform/proc.rs) | [sysinfo_linux.rs](../src/platform/sysinfo_linux.rs) · [sysinfo_windows.rs](../src/platform/sysinfo_windows.rs) · [proc_linux.rs](../src/platform/proc_linux.rs) · [proc_windows.rs](../src/platform/proc_windows.rs) · [wsl.rs](../src/platform/wsl.rs) |
+| 服务生命周期与零停机热升级 | [service/mod.rs](../src/service/mod.rs) · [service/hot_upgrade.rs](../src/service/hot_upgrade.rs) | [service/linux/](../src/service/linux/) · [service/windows/](../src/service/windows/) · [service/port22.rs](../src/service/port22.rs) |
+| QuickJS 与持久 REPL | [qjs/mod.rs](../src/qjs/mod.rs) | [qjs/host.rs](../src/qjs/host.rs) · [qjs/io.rs](../src/qjs/io.rs) · [qjs/net.rs](../src/qjs/net.rs) · [qjs/modules.rs](../src/qjs/modules.rs) · [qjs/cua_repl.rs](../src/qjs/cua_repl.rs) |
+| 远程发现、Skill 索引与 MCP | [agent/mod.rs](../src/agent/mod.rs) · [agent/mcp.rs](../src/agent/mcp.rs) | [agent/skill_index.rs](../src/agent/skill_index.rs) · [agent/agent-mcp.json](../src/agent/agent-mcp.json) · [skills/dropbear-plus/](../skills/dropbear-plus/) |
+| Windows 桌面控制（CUA，仅 Windows） | [cua/mod.rs](../src/cua/mod.rs) | [cua/entry.rs](../src/cua/entry.rs) · [cua/ax.rs](../src/cua/ax.rs) · [cua/cdp.rs](../src/cua/cdp.rs) · [cua/overlay.rs](../src/cua/overlay.rs) · [cua/rdp.rs](../src/cua/rdp.rs) · [cua/screenshot.rs](../src/cua/screenshot.rs) |
 
 ## 目录树
 
-下面展开主工程。第三方包、生成物和 Git 内部数据只列入口。
-
 ```text
-DropbearWin/
-├── README.md                       项目首页
-├── AGENTS.md / CLAUDE.md           协作与构建指引
-├── LICENSE / LICENSES/             许可文本
-├── Cargo.toml / Cargo.lock         主工程与依赖
-├── build.rs                        编译时嵌入 WSL 桥接程序
-├── .cargo/config.toml              交叉链接器配置
-├── .gitattributes / .gitignore     Git 文件规则
-├── .github/workflows/release.yml   发布流水线
-├── .agent/                         运维、CUA 行为说明及历史记录
+DropbearPlus/
+├── Cargo.toml / Cargo.lock          主工程（package: dropbear-plus）
+├── build.rs                         版本注入、copyparty 静态资源嵌入、Windows WSL 桥接嵌入
+├── .cargo/config.toml               Windows MinGW 与 Linux ARM64 交叉链接器配置
+├── .github/workflows/release.yml    多平台自动发布（Linux x64/arm64 + Windows x64/x86）
 ├── src/
-│   ├── main.rs                     dropbear-win
-│   ├── lib.rs                      共享库
-│   ├── ssh/
-│   │   ├── mod.rs
-│   │   ├── account.rs / server.rs / exec.rs
-│   │   └── dbx.rs / scp.rs / sftp.rs
-│   ├── agent/
-│   │   ├── mod.rs / skill_index.rs
-│   │   └── mcp.rs / agent-mcp.json
-│   ├── cua/
-│   │   ├── mod.rs / entry.rs
-│   │   ├── ax.rs / cdp.rs / overlay.rs
-│   │   └── rdp.rs / screenshot.rs
-│   ├── qjs/
-│   │   ├── mod.rs / cua_repl.rs
-│   │   ├── host.rs / io.rs / modules.rs / net.rs
-│   │   └── js/
-│   │       └── path.js / runtime.js / web.js
+│   ├── main.rs                      精简入口（调用 cli::run）
+│   ├── lib.rs                       库导出树
+│   ├── core/                        version.rs / paths.rs
+│   ├── cli/                         mod.rs（CLI 解析、Help 与 Shim 路由）
+│   ├── ssh/                         account.rs / server.rs / exec.rs / dbx.rs / sftp.rs / scp.rs
+│   ├── platform/                    sysinfo{,_linux,_windows}.rs / proc{,_linux,_windows}.rs / wsl.rs
 │   ├── service/
-│   │   └── mod.rs / hot_upgrade.rs / install_cleanup.rs / reinstall.rs
-│   └── platform/
-│       └── mod.rs / sysinfo.rs / win_runas.rs / wsl.rs
-├── skills/dropbear-win/
-│   ├── SKILL.md
-│   ├── agents/openai.yaml
-│   └── references/
-│       ├── host.md / mcp.md / qjs.md
-│       └── cua.md / sessions.md / transfer.md
-├── docs/
-│   └── README.md / agent-mcp.md / cua-rust.md / windows-service.md
-├── scripts/
-│   └── build-cross.sh / build-via-wsl.ps1
-├── tests/
-│   ├── e2e_native.py               Windows 临时 SSH 回环实例
-│   ├── e2e_cua_stdio.py            MCP 标准输入输出
-│   └── live/e2e_cua_rdp_live.js    隔离环境的真实桌面测试
-├── vendor/
-│   ├── wsl-bridge/                 配套 Rust 子工程及其 Skill
-│   └── cua/                        原版 CUA 参考包
-├── build/build-manifest.json       本地校验清单
-└── dist/
-    ├── dropbear-win-x64-0.1.0.git<sha8>.exe
-    └── dropbear-win-x86-0.1.0.git<sha8>.exe
+│   │   ├── mod.rs / hot_upgrade.rs / port22.rs
+│   │   ├── linux/                   mod.rs (systemd) / hot_upgrade.rs (SCM_RIGHTS)
+│   │   └── windows/                 mod.rs (SCM) / hot_upgrade.rs (NamedPipe) / install_cleanup.rs / reinstall.rs / ssh_migration.rs / startup.rs
+│   ├── qjs/                         mod.rs / host.rs / io.rs / net.rs / modules.rs / cua_repl.rs / js/
+│   ├── copyparty/                   mod.rs / config.rs / http.rs / vfs.rs / auth.rs / state.rs / archive.rs / assets.rs / web/
+│   ├── agent/                       mod.rs / skill_index.rs / mcp.rs / agent-mcp.json
+│   └── cua/                         Windows 专属桌面/浏览器/RDP/遮罩/截图引擎
+├── skills/dropbear-plus/            内嵌跨平台操作 Skill 与主题文档
+├── docs/                            架构、MCP、Linux 服务、Windows 服务与 CUA 文档
+├── scripts/                         build.sh / build-cross.sh / build-via-wsl.ps1
+├── tests/                           e2e_native.py / e2e_cua_stdio.py / live/
+└── vendor/                          wsl-bridge / cua（历史参考包）
 ```
-
-## 维护约定
-
-- 从仓库根目录运行 [构建脚本](../scripts/build-cross.sh)。用 `--test-only` 跑宿主单测，用 `--test` 跑单测并构建 Windows 产物。Windows 可使用 [PowerShell 入口](../scripts/build-via-wsl.ps1)。
-- [本机回环测试](../tests/e2e_native.py)验证 SSH、文件传输和远程索引。[标准输入输出测试](../tests/e2e_cua_stdio.py)覆盖主程序及其 CUA 硬链接。需要真实桌面、RDP 和浏览器的测试单独放在 [tests/live/](../tests/live/)。
-- 新增远程主题时，同步更新 Skill 导航、主题注册和 MCP 资源清单。WSL 主题直接引用 [子工程 Skill](../vendor/wsl-bridge/skills/wsl-bridge/SKILL.md)。运行时读取编译进程序的内容。
-- [vendor/cua/](../vendor/cua/) 保留原始布局与二进制文件，Rust CUA 的实现位于 [src/cua/](../src/cua/)。修改 Rust 版无需同步修改旧 Node 包。
-- [运维说明](../.agent/OPERATIONS.md)与 [CUA 行为说明](../.agent/CUA-PARITY.md)记录维护细节。[交接记录](../.agent/HANDOVER.md)和[早期反馈](../.agent/AGENT-FEEDBACK-2026-12-05.md)描述对应日期的情况。

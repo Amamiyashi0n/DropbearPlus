@@ -229,7 +229,7 @@ impl Default for CopypartyConfig {
             reuse_dropbear_account: false,
             dropbear_data_dir: None,
             data_dir: None,
-            server_name: "DropbearWin copyparty".to_string(),
+            server_name: "DropbearPlus copyparty".to_string(),
             browser_title: "copyparty".to_string(),
             theme: "0".to_string(),
             lang: "eng".to_string(),
@@ -262,15 +262,15 @@ impl Default for CopypartyConfig {
 
 pub fn help_text() -> String {
     format!(
-        "DropbearWin embedded copyparty ({COPYPARTY_COMPAT_VERSION})\n\
+        "DropbearPlus embedded copyparty ({COPYPARTY_COMPAT_VERSION})\n\
          Pure-Rust HTTP/1.1 + WebDAV + up2k resumable upload server with embedded copyparty web UI.\n\n\
-         Usage: dropbear-win --copyparty [options]\n\n\
+         Usage: dropbear-plus --copyparty [options]\n\n\
          Network & identity:\n\
          \x20 -i, --bind <addr>              Listen address (default: {DEFAULT_BIND})\n\
          \x20 -p, --port <port>              Listen port (default: {DEFAULT_PORT})\n\
          \x20 -a <user:pass>                 Add account (repeatable; accepts pbkdf2-sha256$... hash)\n\
-         \x20 --reuse-dropbear-account       Trust DropbearWin account.conf as admin user\n\
-         \x20 --dropbear-data-dir <dir>      Override DropbearWin data dir for account.conf\n\
+         \x20 --reuse-dropbear-account       Trust DropbearPlus account.conf as admin user\n\
+         \x20 --dropbear-data-dir <dir>      Override DropbearPlus data dir for account.conf\n\
          \x20 --data-dir <dir>               State dir for index, recent uploads, shares, salts\n\
          \x20 -c <file.conf>                 Load copyparty-style INI config ([global]/[accounts]/[/vpath])\n\n\
          Volumes & permissions:\n\

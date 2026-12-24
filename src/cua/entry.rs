@@ -1,4 +1,4 @@
-//! Entry for the installed CUA hard link to DropbearWin.
+//! Entry for the installed CUA hard link to DropbearPlus (Windows desktop control).
 //! Cross-session helper calls re-enter the same binary without starting SSH.
 use crate::{agent, cua, cua_overlay, mcp, rdp, screenshot};
 

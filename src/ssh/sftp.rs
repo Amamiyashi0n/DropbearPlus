@@ -114,6 +114,12 @@ fn put_attrs(out: &mut Vec<u8>, meta: &fs::Metadata) {
     let flags = SSH_FILEXFER_ATTR_SIZE | SSH_FILEXFER_ATTR_PERMISSIONS | SSH_FILEXFER_ATTR_ACMODTIME;
     put_u32(out, flags);
     put_u64(out, meta.len());
+    #[cfg(unix)]
+    let mode: u32 = {
+        use std::os::unix::fs::MetadataExt;
+        meta.mode()
+    };
+    #[cfg(not(unix))]
     let mode: u32 = if meta.is_dir() {
         0o040755
     } else if meta.file_type().is_symlink() {
@@ -488,6 +494,7 @@ pub fn default_transfer_dir() -> PathBuf {
     }
 }
 
+#[cfg(any(windows, test))]
 fn normalize_win_path(raw: &str, base: &Path) -> PathBuf {
     let s = raw.trim();
     if s.is_empty() || s == "." || s == "~" {
@@ -516,21 +523,86 @@ fn normalize_win_path(raw: &str, base: &Path) -> PathBuf {
     }
 }
 
-fn to_sftp_display_path(p: &Path) -> String {
-    let s = p.to_string_lossy().replace('\\', "/");
-    let cleaned = s.strip_prefix("//?/").unwrap_or(&s);
-    if cleaned.len() >= 2 && cleaned.as_bytes()[1] == b':' {
-        format!("/{}", cleaned)
+#[cfg(not(windows))]
+fn normalize_posix_path(raw: &str, base: &Path) -> PathBuf {
+    let s = raw.trim();
+    if s.is_empty() || s == "." || s == "~" {
+        return base.to_path_buf();
+    }
+    if let Some(rest) = s.strip_prefix("~/") {
+        let home = env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| base.to_path_buf());
+        return home.join(rest);
+    }
+    let p = PathBuf::from(s);
+    if p.is_absolute() {
+        p
     } else {
-        cleaned.to_string()
+        base.join(p)
+    }
+}
+
+fn normalize_sftp_path(raw: &str, base: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        normalize_win_path(raw, base)
+    }
+    #[cfg(not(windows))]
+    {
+        normalize_posix_path(raw, base)
+    }
+}
+
+fn to_sftp_display_path(p: &Path) -> String {
+    #[cfg(windows)]
+    {
+        let s = p.to_string_lossy().replace('\\', "/");
+        let cleaned = s.strip_prefix("//?/").unwrap_or(&s);
+        if cleaned.len() >= 2 && cleaned.as_bytes()[1] == b':' {
+            format!("/{}", cleaned)
+        } else {
+            cleaned.to_string()
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let s = p.to_string_lossy().into_owned();
+        if s.len() >= 2 && s.as_bytes()[1] == b':' {
+            format!("/{}", s.replace('\\', "/"))
+        } else {
+            s
+        }
     }
 }
 
 fn format_longname(name: &str, meta: &fs::Metadata) -> String {
+    #[cfg(unix)]
+    let perm = {
+        use std::os::unix::fs::MetadataExt;
+        let m = meta.mode();
+        let kind = if meta.is_dir() {
+            'd'
+        } else if meta.file_type().is_symlink() {
+            'l'
+        } else {
+            '-'
+        };
+        let bit = |mask: u32, ch: char| if m & mask != 0 { ch } else { '-' };
+        format!(
+            "{}{}{}{}{}{}{}{}{}{}",
+            kind,
+            bit(0o400, 'r'), bit(0o200, 'w'), bit(0o100, 'x'),
+            bit(0o040, 'r'), bit(0o020, 'w'), bit(0o010, 'x'),
+            bit(0o004, 'r'), bit(0o002, 'w'), bit(0o001, 'x'),
+        )
+    };
+    #[cfg(not(unix))]
     let perm = if meta.is_dir() {
-        "drwxr-xr-x"
+        "drwxr-xr-x".to_string()
     } else {
-        "-rw-r--r--"
+        "-rw-r--r--".to_string()
     };
     format!("{} 1 owner group {:>10} Jan 01 00:00 {}", perm, meta.len(), name)
 }
@@ -597,7 +669,7 @@ fn handle_packet(
     match ptype {
         SSH_FXP_REALPATH => {
             let raw = r.string().unwrap_or_default();
-            let target = normalize_win_path(&raw, base_dir);
+            let target = normalize_sftp_path(&raw, base_dir);
             let resolved = fs::canonicalize(&target).unwrap_or(target);
             let disp = to_sftp_display_path(&resolved);
             let mut b = Vec::new();
@@ -613,7 +685,7 @@ fn handle_packet(
                 Some(s) => s,
                 None => return status_packet(req_id, SSH_FX_BAD_MESSAGE, "missing path"),
             };
-            let p = normalize_win_path(&raw, base_dir);
+            let p = normalize_sftp_path(&raw, base_dir);
             let meta_res = if ptype == SSH_FXP_LSTAT {
                 fs::symlink_metadata(&p)
             } else {
@@ -656,7 +728,7 @@ fn handle_packet(
                 Some(f) => f,
                 None => return status_packet(req_id, SSH_FX_BAD_MESSAGE, "missing pflags"),
             };
-            let p = normalize_win_path(&raw, base_dir);
+            let p = normalize_sftp_path(&raw, base_dir);
             let mut opts = OpenOptions::new();
             opts.read((pflags & SSH_FXF_READ) != 0 || (pflags & SSH_FXF_WRITE) == 0);
             opts.write((pflags & SSH_FXF_WRITE) != 0);
@@ -748,7 +820,7 @@ fn handle_packet(
                 Some(s) => s,
                 None => return status_packet(req_id, SSH_FX_BAD_MESSAGE, "missing path"),
             };
-            let p = normalize_win_path(&raw, base_dir);
+            let p = normalize_sftp_path(&raw, base_dir);
             match fs::read_dir(&p) {
                 Ok(rd) => {
                     let mut entries = Vec::new();
@@ -818,7 +890,7 @@ fn handle_packet(
                 Some(s) => s,
                 None => return status_packet(req_id, SSH_FX_BAD_MESSAGE, "missing path"),
             };
-            let p = normalize_win_path(&raw, base_dir);
+            let p = normalize_sftp_path(&raw, base_dir);
             match fs::remove_file(&p) {
                 Ok(()) => status_packet(req_id, SSH_FX_OK, "ok"),
                 Err(e) => status_packet(req_id, map_io_err(&e), &e.to_string()),
@@ -829,7 +901,7 @@ fn handle_packet(
                 Some(s) => s,
                 None => return status_packet(req_id, SSH_FX_BAD_MESSAGE, "missing path"),
             };
-            let p = normalize_win_path(&raw, base_dir);
+            let p = normalize_sftp_path(&raw, base_dir);
             match fs::create_dir(&p) {
                 Ok(()) => status_packet(req_id, SSH_FX_OK, "ok"),
                 Err(e) => status_packet(req_id, map_io_err(&e), &e.to_string()),
@@ -840,7 +912,7 @@ fn handle_packet(
                 Some(s) => s,
                 None => return status_packet(req_id, SSH_FX_BAD_MESSAGE, "missing path"),
             };
-            let p = normalize_win_path(&raw, base_dir);
+            let p = normalize_sftp_path(&raw, base_dir);
             match fs::remove_dir(&p) {
                 Ok(()) => status_packet(req_id, SSH_FX_OK, "ok"),
                 Err(e) => status_packet(req_id, map_io_err(&e), &e.to_string()),
@@ -855,8 +927,8 @@ fn handle_packet(
                 Some(s) => s,
                 None => return status_packet(req_id, SSH_FX_BAD_MESSAGE, "missing newpath"),
             };
-            let old_p = normalize_win_path(&old_s, base_dir);
-            let new_p = normalize_win_path(&new_s, base_dir);
+            let old_p = normalize_sftp_path(&old_s, base_dir);
+            let new_p = normalize_sftp_path(&new_s, base_dir);
             match fs::rename(&old_p, &new_p) {
                 Ok(()) => status_packet(req_id, SSH_FX_OK, "ok"),
                 Err(e) => status_packet(req_id, map_io_err(&e), &e.to_string()),
@@ -887,5 +959,13 @@ mod tests {
         assert!(is_system_temp_path(Path::new(r"C:\WINDOWS\Temp\")));
         assert!(is_system_temp_path(Path::new(r"C:\Windows\System32\config\systemprofile\AppData\Local\Temp")));
         assert!(!is_system_temp_path(Path::new(r"C:\Users\Amamiya\AppData\Local\Temp")));
+
+        #[cfg(not(windows))]
+        {
+            let pbase = Path::new("/tmp");
+            assert_eq!(normalize_sftp_path("/etc/hosts", pbase), PathBuf::from("/etc/hosts"));
+            assert_eq!(normalize_sftp_path("a/b.txt", pbase), PathBuf::from("/tmp/a/b.txt"));
+            assert_eq!(to_sftp_display_path(Path::new("/tmp/a/b.txt")), "/tmp/a/b.txt");
+        }
     }
 }

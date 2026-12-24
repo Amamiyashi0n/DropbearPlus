@@ -372,6 +372,16 @@ impl ManagedCopyparty {
             const DETACHED_PROCESS: u32 = 0x0000_0008;
             cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS);
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            unsafe {
+                cmd.pre_exec(|| {
+                    let _ = libc::setsid();
+                    Ok(())
+                });
+            }
+        }
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("failed to spawn detached copyparty ({}): {e}", exe.display()))?;

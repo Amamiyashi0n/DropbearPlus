@@ -1,5 +1,6 @@
 //! Interactive Windows launcher. No console waits or progress on protocol/CLI paths.
-use super::{win_scm, InstallOptions};
+use super::scm as win_scm;
+use crate::service::{self, InstallOptions, ServiceInstallState};
 use crate::{account::AccountStore, agent, hot_upgrade};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -32,7 +33,7 @@ pub(super) fn note(message: impl std::fmt::Display) {
 
 fn new_log(kind: &str) -> io::Result<(PathBuf, File)> {
     let path = std::env::temp_dir().join(format!(
-        "DropbearWin-{kind}-{}-{:08x}.log",
+        "DropbearPlus-{kind}-{}-{:08x}.log",
         std::process::id(),
         rand::random::<u32>()
     ));
@@ -100,7 +101,7 @@ fn launch(opts: &InstallOptions, install: bool) -> Result<(), String> {
     ));
     if !install
         && win_scm::inspect_existing_service_state(&opts.service_name)
-            == super::ServiceInstallState::ManagedCurrent
+            == ServiceInstallState::ManagedCurrent
     {
         note("Checking the installed service. No second listener will be started.");
         if let Some(dir) = crate::account::installed_data_path() {
@@ -127,9 +128,9 @@ fn launch(opts: &InstallOptions, install: bool) -> Result<(), String> {
     accounts.load_account()?;
     note("SSH account configuration validated.");
     if install {
-        super::install_service(opts, &accounts.data_dir, false)?;
-    } else if !super::prompt_register_autostart_if_interactive(opts, &accounts.data_dir)? {
-        if !super::read_yes_confirmation(
+        service::install_service(opts, &accounts.data_dir, false)?;
+    } else if !service::prompt_register_autostart_if_interactive(opts, &accounts.data_dir)? {
+        if !service::read_yes_confirmation(
             "Run a portable SSH server in the background until stopped or signed out (no autostart)? [y/N] ")? {
             note("Cancelled. No portable server started.");
             return Ok(());

@@ -138,9 +138,13 @@ pub fn parse_scp_command(cmd: &str) -> Result<ScpArgs, String> {
     })
 }
 
-fn normalize_scp_path(raw: &str, cwd: Option<&Path>) -> PathBuf {
+#[cfg(any(windows, test))]
+fn normalize_win_scp_path(raw: &str, cwd: Option<&Path>) -> PathBuf {
     let s = raw.trim();
-    let base = || cwd.map(Path::to_path_buf).unwrap_or_else(crate::ssh::sftp::default_transfer_dir);
+    let base = || {
+        cwd.map(Path::to_path_buf)
+            .unwrap_or_else(crate::ssh::sftp::default_transfer_dir)
+    };
     if s == "~" {
         return crate::ssh::sftp::default_transfer_dir();
     }
@@ -166,6 +170,45 @@ fn normalize_scp_path(raw: &str, cwd: Option<&Path>) -> PathBuf {
         p
     } else {
         base().join(p)
+    }
+}
+
+#[cfg(not(windows))]
+fn normalize_posix_scp_path(raw: &str, cwd: Option<&Path>) -> PathBuf {
+    let s = raw.trim();
+    let base = || {
+        cwd.map(Path::to_path_buf)
+            .unwrap_or_else(crate::ssh::sftp::default_transfer_dir)
+    };
+    if s == "~" {
+        return crate::ssh::sftp::default_transfer_dir();
+    }
+    if let Some(rest) = s.strip_prefix("~/") {
+        let home = std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(crate::ssh::sftp::default_transfer_dir);
+        return home.join(rest);
+    }
+    if s.is_empty() || s == "." {
+        return base();
+    }
+    let p = PathBuf::from(s);
+    if p.is_absolute() {
+        p
+    } else {
+        base().join(p)
+    }
+}
+
+fn normalize_scp_path(raw: &str, cwd: Option<&Path>) -> PathBuf {
+    #[cfg(windows)]
+    {
+        normalize_win_scp_path(raw, cwd)
+    }
+    #[cfg(not(windows))]
+    {
+        normalize_posix_scp_path(raw, cwd)
     }
 }
 
@@ -557,8 +600,9 @@ async fn send_file_stream(
     disk_path: &Path,
     wire_name: &str,
     wire_len: u64,
+    mode_bits: u32,
 ) -> Result<(), String> {
-    let header = format!("C0644 {} {}\n", wire_len, wire_name);
+    let header = format!("C{:04o} {} {}\n", mode_bits & 0o7777, wire_len, wire_name);
     handle
         .data(channel_id, CryptoVec::from_slice(header.as_bytes()))
         .await
@@ -599,6 +643,15 @@ async fn send_file(
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| format!("scp: invalid filename {}", path.display()))?;
+    let meta = fs::metadata(path).map_err(|e| format!("scp: stat {}: {}", path.display(), e))?;
+    #[cfg(unix)]
+    let mode_bits = {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o7777
+    };
+    #[cfg(not(unix))]
+    let mode_bits = 0o644u32;
+
     if compress {
         // Compress to staged temp .gz on disk first, then stream exact compressed bytes.
         let stage_dir = crate::ssh::sftp::default_transfer_dir();
@@ -609,11 +662,9 @@ async fn send_file(
         } else {
             format!("{}.gz", name)
         };
-        send_file_stream(channel_id, handle, reader, &staged_gz, &wire_name, gz_len).await
+        send_file_stream(channel_id, handle, reader, &staged_gz, &wire_name, gz_len, mode_bits).await
     } else {
-        let meta =
-            fs::metadata(path).map_err(|e| format!("scp: stat {}: {}", path.display(), e))?;
-        send_file_stream(channel_id, handle, reader, path, name, meta.len()).await
+        send_file_stream(channel_id, handle, reader, path, name, meta.len(), mode_bits).await
     }
 }
 
@@ -699,13 +750,24 @@ mod tests {
     #[test]
     fn test_normalize_scp_path() {
         assert_eq!(
-            normalize_scp_path("/C:/Windows/Temp/a.txt", None),
+            normalize_win_scp_path("/C:/Windows/Temp/a.txt", None),
             PathBuf::from(r"C:\Windows\Temp\a.txt")
         );
         assert_eq!(
-            normalize_scp_path("C:/Temp/file.bin", None),
+            normalize_win_scp_path("C:/Temp/file.bin", None),
             PathBuf::from(r"C:\Temp\file.bin")
         );
+        #[cfg(not(windows))]
+        {
+            assert_eq!(
+                normalize_scp_path("/tmp/dropbear/test.bin", None),
+                PathBuf::from("/tmp/dropbear/test.bin")
+            );
+            assert_eq!(
+                normalize_scp_path("rel.txt", Some(Path::new("/var/tmp"))),
+                PathBuf::from("/var/tmp/rel.txt")
+            );
+        }
     }
 
     #[test]

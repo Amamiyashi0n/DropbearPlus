@@ -145,11 +145,7 @@ impl Handler for ConnectionHandler {
         };
         let env_map = self.env_vars.clone();
         let port = self.port;
-        let cmd = if exec::shell_backend() == "powershell" {
-            "powershell.exe -NoLogo".to_string()
-        } else {
-            "cmd.exe".to_string()
-        };
+        let cmd = exec::interactive_shell_command();
         tokio::spawn(async move {
             exec::run_exec(channel, handle, user, port, cmd, env_map, rx).await;
         });
@@ -301,7 +297,6 @@ impl Handler for ConnectionHandler {
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn build_ssh_config(accounts: &AccountStore) -> Result<Arc<russh::server::Config>, String> {
     let host_key = accounts.load_or_create_hostkey()?;
     let config = russh::server::Config {
@@ -316,7 +311,6 @@ pub fn build_ssh_config(accounts: &AccountStore) -> Result<Arc<russh::server::Co
     Ok(Arc::new(config))
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 pub async fn run_single_connection(
     config: Arc<russh::server::Config>,
     accounts: AccountStore,

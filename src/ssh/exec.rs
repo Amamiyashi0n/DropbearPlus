@@ -14,13 +14,84 @@ use tokio::sync::mpsc;
 static STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn shell_backend() -> String {
-    match env::var("DROPBEAR_WIN_SHELL")
-        .unwrap_or_else(|_| "cmd".to_string())
-        .to_ascii_lowercase()
-        .as_str()
+    #[cfg(windows)]
     {
-        "powershell" => "powershell".to_string(),
-        _ => "cmd".to_string(),
+        match crate::core::paths::env_var_compat("DROPBEAR_PLUS_SHELL", "DROPBEAR_WIN_SHELL")
+            .unwrap_or_else(|| "cmd".to_string())
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "powershell" => "powershell".to_string(),
+            _ => "cmd".to_string(),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(v) =
+            crate::core::paths::env_var_compat("DROPBEAR_PLUS_SHELL", "DROPBEAR_WIN_SHELL")
+        {
+            let lower = v.trim().to_ascii_lowercase();
+            if !lower.is_empty() {
+                return lower;
+            }
+        }
+        if let Ok(sh) = env::var("SHELL") {
+            if let Some(base) = std::path::Path::new(&sh)
+                .file_name()
+                .and_then(|n| n.to_str())
+            {
+                let lower = base.to_ascii_lowercase();
+                if matches!(lower.as_str(), "bash" | "zsh" | "sh" | "dash" | "fish" | "ash") {
+                    return lower;
+                }
+            }
+        }
+        if std::path::Path::new("/bin/bash").is_file() {
+            "bash".to_string()
+        } else {
+            "sh".to_string()
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn posix_shell_path(backend: &str) -> String {
+    let lower = backend.trim().to_ascii_lowercase();
+    let candidate = match lower.as_str() {
+        "bash" | "/bin/bash" => "/bin/bash",
+        "zsh" | "/bin/zsh" | "/usr/bin/zsh" => {
+            if std::path::Path::new("/usr/bin/zsh").is_file() {
+                "/usr/bin/zsh"
+            } else {
+                "/bin/zsh"
+            }
+        }
+        "dash" | "/bin/dash" => "/bin/dash",
+        "sh" | "/bin/sh" | "cmd" | "" => "/bin/sh",
+        other if other.starts_with('/') => other,
+        _ => "/bin/sh",
+    };
+    if std::path::Path::new(candidate).is_file() {
+        candidate.to_string()
+    } else if std::path::Path::new("/bin/bash").is_file() && lower == "bash" {
+        "/bin/bash".to_string()
+    } else {
+        "/bin/sh".to_string()
+    }
+}
+
+pub fn interactive_shell_command() -> String {
+    #[cfg(windows)]
+    {
+        if shell_backend() == "powershell" {
+            "powershell.exe -NoLogo".to_string()
+        } else {
+            "cmd.exe".to_string()
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        posix_shell_path(&shell_backend())
     }
 }
 
@@ -91,16 +162,23 @@ fn split_args(line: &str) -> Vec<String> {
 
 
 pub fn default_token_policy() -> Result<String, String> {
-    match env::var("DROPBEAR_DEFAULT_USER_SESSION") {
-        Ok(value) if !value.trim().is_empty() => return Ok(value.trim().to_string()),
-        Ok(_) | Err(env::VarError::NotPresent) => {}
-        Err(e) => return Err(format!("DROPBEAR_DEFAULT_USER_SESSION: {}", e)),
+    for key in [
+        "DROPBEAR_PLUS_DEFAULT_USER_SESSION",
+        "DROPBEAR_DEFAULT_USER_SESSION",
+    ] {
+        match env::var(key) {
+            Ok(value) if !value.trim().is_empty() => return Ok(value.trim().to_string()),
+            Ok(_) | Err(env::VarError::NotPresent) => {}
+            Err(e) => return Err(format!("{}: {}", key, e)),
+        }
     }
     if let Some(data_dir) = crate::account::installed_data_path() {
         let cfg = data_dir.join("exec_policy.conf");
         match std::fs::read_to_string(&cfg) {
             Ok(content) => {
-                if let Some(policy) = content.lines().map(str::trim)
+                if let Some(policy) = content
+                    .lines()
+                    .map(str::trim)
                     .find(|line| !line.is_empty() && !line.starts_with('#'))
                 {
                     return Ok(policy.to_string());
@@ -424,44 +502,54 @@ pub async fn run_exec(
     let cand_str = builtin_cand.as_str();
     let backend = shell_backend();
 
-    // 1. Built-in agent & read-only system commands
+    // 1. Built-in agent & read-only system commands (canonical __dropbear_plus_*__ + legacy __dropbear_win_*__)
     match cand_str {
-        "__dropbear_win_probe__" => {
+        "__dropbear_plus_probe__" | "__dropbear_win_probe__" => {
             let out = agent::probe_json(&ssh_user, &backend, port);
             send_builtin_output(channel_id, &handle, out.as_bytes().to_vec(), Vec::new(), 0, builtin_redir).await;
             return;
         }
-        "__dropbear_win_guide__" => {
+        "__dropbear_plus_guide__" | "__dropbear_win_guide__" => {
             let out = agent::guide_markdown(&ssh_user, &backend, port);
             send_builtin_output(channel_id, &handle, out.as_bytes().to_vec(), Vec::new(), 0, builtin_redir).await;
             return;
         }
-        "__dropbear_win_index__" => {
+        "__dropbear_plus_index__" | "__dropbear_win_index__" => {
             send_builtin_output(channel_id, &handle, agent::skill_index::index().as_bytes().to_vec(), Vec::new(), 0, builtin_redir).await;
             return;
         }
-        _ if cand_str.starts_with("__dropbear_win_skill__ ") => {
-            let target = cand_str["__dropbear_win_skill__ ".len()..].trim();
+        _ if cand_str.starts_with("__dropbear_plus_skill__ ")
+            || cand_str.starts_with("__dropbear_win_skill__ ") =>
+        {
+            let target = cand_str
+                .strip_prefix("__dropbear_plus_skill__ ")
+                .or_else(|| cand_str.strip_prefix("__dropbear_win_skill__ "))
+                .unwrap_or("")
+                .trim();
             let (out, err, status) = match agent::skill_index::read(target) {
                 Some(text) => (text.as_bytes().to_vec(), Vec::new(), 0),
-                None => (Vec::new(), b"Unknown topic. See __dropbear_win_index__\n".to_vec(), 2),
+                None => (Vec::new(), b"Unknown topic. See __dropbear_plus_index__\n".to_vec(), 2),
             };
             send_builtin_output(channel_id, &handle, out, err, status, builtin_redir).await;
             return;
         }
-        "__dropbear_win_skill__" => {
+        "__dropbear_plus_skill__" | "__dropbear_win_skill__" => {
             send_builtin_output(channel_id, &handle, agent::EMBEDDED_SKILL_MD.as_bytes().to_vec(), Vec::new(), 0, builtin_redir).await;
             return;
         }
-        "__dropbear_win_mcp__" => {
+        "__dropbear_plus_mcp__" | "__dropbear_win_mcp__" => {
             send_builtin_output(channel_id, &handle, agent::EMBEDDED_MCP_JSON.as_bytes().to_vec(), Vec::new(), 0, builtin_redir).await;
             return;
         }
-        _ if trimmed == "__dropbear_win_mcp_serve__"
+        _ if trimmed == "__dropbear_plus_mcp_serve__"
+            || trimmed == "__dropbear_win_mcp_serve__"
+            || trimmed == "__dropbear_plus_cua_mcp_serve__"
             || trimmed == "__dropbear_win_cua_mcp_serve__"
+            || trimmed.starts_with("__dropbear_plus_cua_mcp_serve__ ")
             || trimmed.starts_with("__dropbear_win_cua_mcp_serve__ ") =>
         {
-            let is_cua_only = trimmed.starts_with("__dropbear_win_cua_mcp_serve__");
+            let is_cua_only = trimmed.starts_with("__dropbear_plus_cua_mcp_serve__")
+                || trimmed.starts_with("__dropbear_win_cua_mcp_serve__");
             let cua_args: Vec<_> = split_args(trimmed).into_iter().skip(1).collect();
             let mut rx = stdin_rx;
             // Bridge async SSH channel <-> blocking stdio MCP loop using duplex pipe
@@ -561,7 +649,7 @@ pub async fn run_exec(
             let _ = handle.close(channel_id).await;
             return;
         }
-        "__dropbear_win_manifest__" => {
+        "__dropbear_plus_manifest__" | "__dropbear_win_manifest__" => {
             let out = agent::manifest_json();
             send_builtin_output(channel_id, &handle, out.as_bytes().to_vec(), Vec::new(), 0, builtin_redir).await;
             return;
@@ -590,7 +678,7 @@ pub async fn run_exec(
             let cwd = lead_cwd
                 .clone()
                 .or_else(|| env::current_dir().ok())
-                .unwrap_or_else(|| PathBuf::from(r"C:\"));
+                .unwrap_or_else(sysinfo::default_root_dir);
             let out = sysinfo::diskinfo_output(&cwd);
             send_builtin_output(channel_id, &handle, out.into_bytes(), Vec::new(), 0, builtin_redir).await;
             return;
@@ -774,7 +862,7 @@ pub async fn run_exec(
                     session: Some(target_sid),
                     ..Default::default()
                 }
-            } else if backend == "powershell" {
+            } else if cfg!(windows) && backend == "powershell" {
                 win_runas::NativeProcSpec {
                     file: r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe".to_string(),
                     args: vec![
@@ -791,19 +879,30 @@ pub async fn run_exec(
                     ..Default::default()
                 }
             } else {
-                win_runas::NativeProcSpec {
-                    file: r"C:\Windows\System32\cmd.exe".to_string(),
-                    #[cfg(windows)]
-                    args: vec!["/d".to_string(), "/c".to_string()],
-                    #[cfg(windows)]
-                    raw_tail: Some(cmd_for_user),
-                    #[cfg(not(windows))]
-                    args: vec!["/d".to_string(), "/c".to_string(), cmd_for_user],
-                    cwd: eff_cwd,
-                    env: env_for_user,
-                    stdin_bytes,
-                    session: Some(target_sid),
-                    ..Default::default()
+                #[cfg(windows)]
+                {
+                    win_runas::NativeProcSpec {
+                        file: r"C:\Windows\System32\cmd.exe".to_string(),
+                        args: vec!["/d".to_string(), "/c".to_string()],
+                        raw_tail: Some(cmd_for_user),
+                        cwd: eff_cwd,
+                        env: env_for_user,
+                        stdin_bytes,
+                        session: Some(target_sid),
+                        ..Default::default()
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    win_runas::NativeProcSpec {
+                        file: posix_shell_path(&backend),
+                        args: vec!["-c".to_string(), cmd_for_user],
+                        cwd: eff_cwd,
+                        env: env_for_user,
+                        stdin_bytes,
+                        session: Some(target_sid),
+                        ..Default::default()
+                    }
                 }
             };
             win_runas::run_native_proc(&spec)
@@ -833,9 +932,38 @@ pub async fn run_exec(
         return;
     }
 
-    // 2. Direct wsl-bridge / wsl-bash pass-through & smart interpreter unwrapping for long commands
+    // 2. Shell command execution (Windows: wsl-bridge / powershell / >7.5KB staging / cmd.exe; Linux: POSIX shell)
     let live_path_str = sysinfo::live_path();
     let mut staged_file: Option<PathBuf> = None;
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let shell_bin = posix_shell_path(&backend);
+        if command.len() > 64 * 1024 {
+            match stage_temp_script("sh", &command.replace("\r\n", "\n"), false) {
+                Ok(p) => {
+                    let mut c = Command::new(&shell_bin);
+                    c.arg(&p);
+                    staged_file = Some(p);
+                    c
+                }
+                Err(e) => {
+                    let msg = format!("failed to stage long shell script: {}\n", e);
+                    let _ = handle
+                        .extended_data(channel_id, 1, CryptoVec::from_slice(msg.as_bytes()))
+                        .await;
+                    let _ = handle.exit_status_request(channel_id, 1).await;
+                    let _ = handle.eof(channel_id).await;
+                    let _ = handle.close(channel_id).await;
+                    return;
+                }
+            }
+        } else {
+            let mut c = Command::new(&shell_bin);
+            c.args(["-c", &command]);
+            c
+        }
+    };
+    #[cfg(windows)]
     let mut cmd = if (trimmed == "wsl-bridge"
         || trimmed.starts_with("wsl-bridge ")
         || trimmed == "wsl-bash"
@@ -975,15 +1103,8 @@ pub async fn run_exec(
         }
     } else {
         let mut c = Command::new(r"C:\Windows\System32\cmd.exe");
-        #[cfg(windows)]
-        {
-            // Preserve exact cmd.exe quoting via raw_arg
-            c.arg("/d").arg("/c").raw_arg(&command);
-        }
-        #[cfg(not(windows))]
-        {
-            c.args(["/d", "/c", &command]);
-        }
+        // Preserve exact cmd.exe quoting via raw_arg
+        c.arg("/d").arg("/c").raw_arg(&command);
         c
     };
 
@@ -1112,8 +1233,10 @@ pub async fn run_exec(
     let _ = handle.close(channel_id).await;
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 const LONG_CMD_THRESHOLD: usize = 7500;
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, PartialEq, Eq)]
 struct UnwrappedScript {
     program: String,
@@ -1126,6 +1249,7 @@ struct UnwrappedScript {
 
 /// Detect unquoted top-level cmd.exe shell operators (`&`, `|`, `>`, `<`).
 /// If present, we must NOT unwrap the command away from cmd.exe.
+#[cfg(any(windows, test))]
 fn has_unquoted_shell_operator(line: &str) -> bool {
     let mut in_single = false;
     let mut in_double = false;
@@ -1228,6 +1352,7 @@ fn tokenize_with_spans(line: &str) -> Vec<(String, usize, usize)> {
     out
 }
 
+#[cfg(any(windows, test))]
 fn exe_basename_lower(program: &str) -> String {
     let base = program
         .rsplit(|c| c == '\\' || c == '/')
@@ -1237,6 +1362,7 @@ fn exe_basename_lower(program: &str) -> String {
     lower.strip_suffix(".exe").unwrap_or(&lower).to_string()
 }
 
+#[cfg(any(windows, test))]
 fn try_unwrap_wsl_bash(trimmed: &str) -> Option<UnwrappedScript> {
     if has_unquoted_shell_operator(trimmed) {
         return None;
@@ -1276,6 +1402,7 @@ fn try_unwrap_wsl_bash(trimmed: &str) -> Option<UnwrappedScript> {
 
 /// Scheme 1: Unwrap `powershell`/`pwsh -Command`, `python`/`python3 -c`, and `node -e`
 /// into native temp scripts so they execute directly without hitting cmd.exe limits.
+#[cfg(any(windows, test))]
 fn try_unwrap_interpreter_command(trimmed: &str) -> Option<UnwrappedScript> {
     if has_unquoted_shell_operator(trimmed) {
         return None;
@@ -1295,6 +1422,7 @@ fn try_unwrap_interpreter_command(trimmed: &str) -> Option<UnwrappedScript> {
     }
 }
 
+#[cfg(any(windows, test))]
 fn unwrap_powershell(
     trimmed: &str,
     prog: &str,
@@ -1364,6 +1492,7 @@ fn unwrap_powershell(
     None
 }
 
+#[cfg(any(windows, test))]
 fn unwrap_python(prog: &str, tokens: &[(String, usize, usize)]) -> Option<UnwrappedScript> {
     let mut pre_args = Vec::new();
     let mut i = 1usize;
@@ -1403,6 +1532,7 @@ fn unwrap_python(prog: &str, tokens: &[(String, usize, usize)]) -> Option<Unwrap
     None
 }
 
+#[cfg(any(windows, test))]
 fn unwrap_node(prog: &str, tokens: &[(String, usize, usize)]) -> Option<UnwrappedScript> {
     let mut pre_args = Vec::new();
     let mut is_esm = false;
@@ -1445,26 +1575,32 @@ fn unwrap_node(prog: &str, tokens: &[(String, usize, usize)]) -> Option<Unwrappe
     None
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn resolve_interpreter_exe(prog: &str, live_path: &str) -> PathBuf {
     let p = PathBuf::from(prog);
     if p.is_absolute() || prog.contains('\\') || prog.contains('/') {
         return p;
     }
     let lower = prog.to_ascii_lowercase();
-    if lower == "powershell" || lower == "powershell.exe" {
+    if cfg!(windows) && (lower == "powershell" || lower == "powershell.exe") {
         let sys_ps = PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
         if sys_ps.is_file() {
             return sys_ps;
         }
     }
-    let candidates: Vec<String> = if lower.ends_with(".exe") {
-        vec![prog.to_string()]
-    } else if lower == "python3" {
-        vec!["python3.exe".to_string(), "python.exe".to_string()]
+    let sep = if cfg!(windows) { ';' } else { ':' };
+    let candidates: Vec<String> = if cfg!(windows) {
+        if lower.ends_with(".exe") {
+            vec![prog.to_string()]
+        } else if lower == "python3" {
+            vec!["python3.exe".to_string(), "python.exe".to_string()]
+        } else {
+            vec![format!("{}.exe", prog), prog.to_string()]
+        }
     } else {
-        vec![format!("{}.exe", prog), prog.to_string()]
+        vec![prog.to_string()]
     };
-    for dir in live_path.split(';') {
+    for dir in live_path.split(sep) {
         let d = dir.trim();
         if d.is_empty() {
             continue;
@@ -1479,6 +1615,7 @@ fn resolve_interpreter_exe(prog: &str, live_path: &str) -> PathBuf {
     p
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn win_path_to_wsl_path(p: &std::path::Path) -> String {
     let s = p.to_string_lossy().replace('\\', "/");
     let cleaned = s.strip_prefix("//?/").unwrap_or(&s);
@@ -1496,7 +1633,7 @@ fn stage_temp_script(ext: &str, body: &str, utf8_bom: bool) -> std::io::Result<P
     let base_dir = crate::ssh::sftp::default_transfer_dir();
     let _ = std::fs::create_dir_all(&base_dir);
     let path = base_dir.join(format!(
-        "dropbear-win-stage-{}-{}.{}",
+        "dropbear-plus-stage-{}-{}.{}",
         std::process::id(),
         seq,
         ext

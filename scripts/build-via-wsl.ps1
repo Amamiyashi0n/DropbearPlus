@@ -1,11 +1,12 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('all', 'x64', 'x86')]
-    [string]$Architecture = 'all',
+    [ValidateSet('all', 'windows', 'linux', 'win-x64', 'win-x86', 'linux-x64', 'linux-arm64', 'x64', 'x86')]
+    [string]$Target = 'windows',
     [switch]$Clean,
     [switch]$Test,
     [switch]$TestOnly,
     [switch]$NoWslBridge,
+    [switch]$AllowDirty,
     [int]$Jobs = 0,
     [string]$Distro = 'Debian',
     [switch]$Deploy
@@ -18,21 +19,31 @@ $ProgressPreference = 'SilentlyContinue'
 $repoWin = Split-Path -Parent $PSScriptRoot
 $repoLinux = '/mnt/' + $repoWin.Substring(0, 1).ToLower() + $repoWin.Substring(2).Replace('\', '/')
 
-$flags = @("--architecture $Architecture")
+$mappedTarget = switch ($Target) {
+    'x64' { 'win-x64' }
+    'x86' { 'win-x86' }
+    default { $Target }
+}
+
+$flags = @("--target $mappedTarget")
 if ($Jobs -gt 0) { $flags += "--jobs $Jobs" }
 if ($Clean) { $flags += '--clean' }
 if ($TestOnly) { $flags += '--test-only' } elseif ($Test) { $flags += '--test' }
 if ($NoWslBridge) { $flags += '--no-wsl-bridge' }
+if ($AllowDirty) { $flags += '--allow-dirty' }
 $flagStr = $flags -join ' '
-$bashCmd = "set -euo pipefail; cd '$repoLinux'; bash scripts/build-cross.sh $flagStr"
+$bashCmd = "set -euo pipefail; cd '$repoLinux'; bash scripts/build.sh $flagStr"
 
-Write-Output "=== DropbearWin Unified Build (Single WSL Cache) ==="
+Write-Output "=== DropbearPlus Unified Build (Single WSL Cache) ==="
 Write-Output "  Repo  : $repoWin ($repoLinux)"
 Write-Output "  Flags : $flagStr"
 
+$dbpBridge = 'C:\Program Files\DropbearPlus\wsl-bridge.exe'
 $dbwBridge = 'C:\Program Files\DropbearWin\wsl-bridge.exe'
 $stdBridge = 'C:\Program Files\wsl-bridge\wsl-bridge.exe'
-if (Test-Path -LiteralPath $dbwBridge) {
+if (Test-Path -LiteralPath $dbpBridge) {
+    & $dbpBridge exec -- bash -lc $bashCmd
+} elseif (Test-Path -LiteralPath $dbwBridge) {
     & $dbwBridge exec -- bash -lc $bashCmd
 } elseif (Test-Path -LiteralPath $stdBridge) {
     & $stdBridge bash -lc $bashCmd
@@ -52,16 +63,16 @@ if (Test-Path -LiteralPath $manifestPath) {
 
 if ($Deploy) {
     $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-    $artifact = @($manifest.artifacts | Where-Object { $_.architecture -eq 'x64' })
-    if ($artifact.Count -ne 1) { throw 'Deploy requires an x64 build.' }
+    $artifact = @($manifest.artifacts | Where-Object { $_.os -eq 'windows' -and $_.architecture -eq 'x64' })
+    if ($artifact.Count -ne 1) { throw 'Deploy requires a Windows x64 build.' }
     $srcExe = Join-Path (Join-Path $repoWin 'dist') $artifact[0].file
     if ((Get-FileHash -LiteralPath $srcExe -Algorithm SHA256).Hash -ne $artifact[0].sha256) {
         throw 'Release executable does not match its manifest.'
     }
-    $dstDir = 'C:\Program Files\DropbearWin'
-    $dstExe = Join-Path $dstDir 'dropbear-win-x64.exe'
+    $dstDir = 'C:\Program Files\DropbearPlus'
+    $dstExe = Join-Path $dstDir 'dropbear-plus-windows-x64.exe'
     if (-not (Test-Path -LiteralPath $srcExe)) {
-        throw "Built x64 release EXE not found: $srcExe"
+        throw "Built Windows x64 release EXE not found: $srcExe"
     }
     if (Test-Path -LiteralPath $dstExe) {
         $prevEap = $ErrorActionPreference

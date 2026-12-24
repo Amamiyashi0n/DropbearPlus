@@ -1,10 +1,21 @@
 //! Local installer handover from an independently registered OpenSSH server.
-use super::*;
+use super::install_cleanup;
+use super::scm::{
+    query_service_command, service_exe, start_registered, stop_service_for_replacement, to_wide,
+    ServiceHandle,
+};
+use super::startup;
+use crate::hot_upgrade;
 use crate::service::port22::{self, Plan};
+use crate::service::{default_install_dir, paths_equivalent, InstallOptions};
 use std::net::IpAddr;
+use std::time::{Duration, Instant};
+use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::System::Services::{
-    QueryServiceStatusEx, SC_STATUS_PROCESS_INFO, SERVICE_CHANGE_CONFIG, SERVICE_DISABLED,
-    SERVICE_NO_CHANGE, SERVICE_QUERY_STATUS, SERVICE_STATUS_PROCESS,
+    ChangeServiceConfigW, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx,
+    SC_HANDLE, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_CHANGE_CONFIG,
+    SERVICE_DISABLED, SERVICE_NO_CHANGE, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS,
+    SERVICE_RUNNING, SERVICE_STATUS_PROCESS, SERVICE_WIN32_OWN_PROCESS,
 };
 
 fn pid(svc: SC_HANDLE) -> Result<Option<u32>, String> {
@@ -61,7 +72,12 @@ fn inspect(bind: IpAddr, name: &str) -> Result<Plan, String> {
         let dir = default_install_dir();
         let installed = install_cleanup::managed(&dir).ok()?
             && exe.parent().is_some_and(|p| paths_equivalent(p, &dir))
-            && ["dropbear-win-x64.exe", "dropbear-win-x86.exe"]
+            && [
+                "dropbear-plus-windows-x64.exe",
+                "dropbear-plus-windows-x86.exe",
+                "dropbear-win-x64.exe",
+                "dropbear-win-x86.exe",
+            ]
                 .iter()
                 .any(|n| {
                     exe.file_name()
@@ -117,7 +133,7 @@ pub(super) fn prepare(opts: &InstallOptions) -> Result<Option<Migration>, String
         return Ok(None);
     }
     if opts.service_name.eq_ignore_ascii_case("sshd") {
-        return Err("Use a distinct service name for DropbearWin; sshd must retain its original registration.".into());
+        return Err("Use a distinct service name for DropbearPlus; sshd must retain its original registration.".into());
     }
     let Ok(bind) = parse_bind(&opts.bind_addr) else {
         if let Err(e) = std::net::TcpListener::bind((opts.bind_addr.as_str(), 22)) {
@@ -178,7 +194,7 @@ impl Migration {
         if let Err(error) = result {
             let stopped = stop_service_for_replacement(replacement, name);
             return Err(format!(
-                "{error}. DropbearWin stop: {stopped:?}."
+                "{error}. DropbearPlus stop: {stopped:?}."
             ));
         }
         if self.disable_sshd {
@@ -196,7 +212,7 @@ impl Migration {
     fn wait_for_listener(&self, replacement: SC_HANDLE, name: &str) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            let owner = pid(replacement)?.ok_or("DropbearWin stopped during startup")?;
+            let owner = pid(replacement)?.ok_or("DropbearPlus stopped during startup")?;
             if port22::owners(self.bind)? == [owner] {
                 // SCM reports RUNNING before the supervisor starts its first SSH worker.
                 if let Some(status) = hot_upgrade::cli_hot_status(name)
@@ -214,7 +230,7 @@ impl Migration {
                 }
             }
             if Instant::now() >= deadline {
-                return Err("DropbearWin did not acquire TCP 22 with a ready worker".into());
+                return Err("DropbearPlus did not acquire TCP 22 with a ready worker".into());
             }
             std::thread::sleep(Duration::from_millis(150));
         }

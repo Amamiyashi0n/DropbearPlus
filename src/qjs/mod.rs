@@ -257,7 +257,7 @@ pub fn parse_qjs_args(args: &[String]) -> Result<QjsParsedArgs, String> {
 }
 
 const HELP_TEXT: &str = "\
-DropbearWin embedded QuickJS-NG (qjs)
+DropbearPlus embedded QuickJS-NG (qjs)
 Usage: qjs [options] [-e code | -p expression | file | -] [args...]
   -m, --module       Evaluate as an ES module (default for .mjs); supports top-level await
   --script           Evaluate as a classic script
@@ -742,7 +742,7 @@ const BOOTSTRAP_JS: &str = r#"
 
   function _buildHelpText() {
     return [
-      '## DropbearWin CUA / @oai/sky Quick Reference',
+      '## DropbearPlus CUA / @oai/sky Quick Reference (Windows-only desktop control)',
       '- Target WTS session: `await cua.sessions()`, `cua.target()`, `cua.setTarget(...)`, `await cua.ensureSession(opts?)` (zero-arg uses DPAPI `rdp save-profile`; standard CUA/@oai/sky calls also auto-bootstrap when 0 active sessions exist).',
       '- Windows (`cua` & `@oai/sky`): `await cua.launchApp(app)`, `await cua.listWindows()`, `await cua.getApp(name | { windowId })`, `app.{getAXState,getScreenshot,getAXStateAndScreenshot,click,drag,scroll,paste,pressKey,typeText,setValue,performSecondaryAction,focus,maximize,minimize,restore,close}` (`{ emit: false }` suppresses MCP output; `format: "jpeg"|"png"`).',
       '- Browser (`CDP`): `await cua.listBrowsers()`, `await cua.listTabs()`, `await cua.createBrowserTab(id, url?)`, `await cua.getTab(id | { url } | { mention })`.',
@@ -1805,7 +1805,7 @@ fn execute_inner(
     if parsed.show_version {
         return QjsOutput {
             stdout: format!(
-                "DropbearWin qjs (QuickJS-NG / rquickjs) {}\n",
+                "DropbearPlus qjs (QuickJS-NG / rquickjs) {}\n",
                 crate::agent::SERVER_VERSION
             )
             .into_bytes(),
@@ -2743,7 +2743,7 @@ mod tests {
         let ReplContentBlock::Text(ref help_txt) = t_help.content[0] else {
             panic!("expected help text");
         };
-        assert!(help_txt.contains("DropbearWin CUA / @oai/sky Quick Reference"));
+        assert!(help_txt.contains("DropbearPlus CUA / @oai/sky Quick Reference"));
 
         let setup_mock = r#"
             const fakeJpg = base64.encode(new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0]));
