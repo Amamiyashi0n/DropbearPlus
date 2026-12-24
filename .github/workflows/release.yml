@@ -23,6 +23,7 @@ jobs:
 
       - name: Cross-compile DropbearPlus (Linux x64/arm64 + Windows x64/x86 + wsl-bridge) in Debian trixie
         run: |
+          set +e
           docker run --rm \
             -v "${GITHUB_WORKSPACE}:/work" \
             -w /work \
@@ -61,7 +62,20 @@ jobs:
               export DROPBEAR_PLUS_BUILD_ROOT=/tmp/dropbear-plus-build
               bash scripts/build.sh --check-env --target all
               bash scripts/build.sh --test --target all --jobs "$(nproc)"
-            '
+            ' 2>&1 | tee /tmp/ci-build.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [[ "$rc" -ne 0 ]]; then
+            {
+              echo "### CI Build Failure (exit $rc)"
+              echo '```text'
+              tail -n 120 /tmp/ci-build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            err_msg="$( (grep -E 'FAILED|panicked|error(\[E[0-9]+\])?:' /tmp/ci-build.log | tail -n 12; tail -n 15 /tmp/ci-build.log) | tr '\r\n' '  ' | sed 's/%/%25/g' | cut -c1-1200 )"
+            echo "::error title=Build failed (exit ${rc})::${err_msg}"
+            exit "$rc"
+          fi
           ls -la dist/
           cat build/build-manifest.json
 
