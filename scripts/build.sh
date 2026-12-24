@@ -304,7 +304,7 @@ print_install_hints() {
     echo "  Debian/Kali  : sudo apt-get install ${miss_apt[*]}"
   fi
   if [[ "$miss_arm64_musl" -eq 1 ]]; then
-    echo "  ARM64 musl   : curl -fsSL https://musl.cc/aarch64-linux-musl-cross.tgz | sudo tar -xz -C /opt/sdk && sudo ln -sfn /opt/sdk/aarch64-linux-musl-cross /opt/sdk/aarch64-linux-musl"
+    echo "  ARM64 musl   : Download Bootlin aarch64--musl--stable-2026.08-1.tar.xz into /opt/sdk/aarch64-linux-musl (see .github/workflows/release.yml)"
   fi
 }
 
