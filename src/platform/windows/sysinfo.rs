@@ -160,7 +160,7 @@ fn find_in_path(exe_name: &str, path_str: &str) -> Option<PathBuf> {
 pub fn discover_tools() -> BTreeMap<String, String> {
     let path_str = live_path();
     let mut map = BTreeMap::new();
-    if let Some(wb) = super::sysinfo::find_wsl_bridge_exe() {
+    if let Some(wb) = crate::platform::sysinfo::find_wsl_bridge_exe() {
         map.insert("wsl-bridge".to_string(), wb.to_string_lossy().into_owned());
     }
     let candidates = [

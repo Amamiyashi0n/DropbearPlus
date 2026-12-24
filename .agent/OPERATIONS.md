@@ -12,7 +12,7 @@
 
 ## 2. Unified Single-Cache Build & Unit Test Pipeline
 
-All host unit tests (`cargo test --lib --bins`), Linux targets (`linux-x64`, `linux-arm64`), `vendor/wsl-bridge`, and Windows targets (`win-x64`, `win-x86`) share **one unified Cargo cache** at `${DROPBEAR_PLUS_BUILD_ROOT:-~/.cache/dropbear-plus}/target`.
+All host unit tests (`cargo test --lib --bins`), Linux targets (`linux-x64`, `linux-arm64`), `vendor/windows/wsl-bridge`, and Windows targets (`win-x64`, `win-x86`) share **one unified Cargo cache** at `${DROPBEAR_PLUS_BUILD_ROOT:-~/.cache/dropbear-plus}/target`.
 
 ```bash
 # Host unit tests only
@@ -30,8 +30,8 @@ All host unit tests (`cargo test --lib --bins`), Linux targets (`linux-x64`, `li
 
 ```powershell
 # Windows PowerShell wrapper (delegates to scripts/build.sh via WSL)
-powershell -ExecutionPolicy Bypass -File scripts/build-via-wsl.ps1 -TestOnly
-powershell -ExecutionPolicy Bypass -File scripts/build-via-wsl.ps1 -Test -Target all -Deploy
+powershell -ExecutionPolicy Bypass -File scripts/windows/build-via-wsl.ps1 -TestOnly
+powershell -ExecutionPolicy Bypass -File scripts/windows/build-via-wsl.ps1 -Test -Target all -Deploy
 ```
 
 ## 3. Zero-Downtime Hot-Upgrade
@@ -42,8 +42,8 @@ powershell -ExecutionPolicy Bypass -File scripts/build-via-wsl.ps1 -Test -Target
 ## 4. Verification Discipline
 
 1. **Cross-Platform Loopback E2E (Linux & Windows, zero GUI actions)**:
-   - `python3 tests/e2e_native.py dist/dropbear-plus-linux-x64-*`
-   - `python3 tests/e2e_cua_stdio.py dist/dropbear-plus-linux-x64-*`
-   - Windows: `python tests\e2e_native.py dist\dropbear-plus-windows-x64-*.exe`
+   - `python3 tests/common/e2e_native.py dist/dropbear-plus-linux-x64-*`
+   - `python3 tests/common/e2e_cua_stdio.py dist/dropbear-plus-linux-x64-*`
+   - Windows: `python tests\common\e2e_native.py dist\dropbear-plus-windows-x64-*.exe`
 2. **Windows Live CUA / RDP E2E (Windows isolated session ONLY)**:
-   - `node tests\live\e2e_cua_rdp_live.js --user <isolated_user>`
+   - `node tests\windows\live\e2e_cua_rdp_live.js --user <isolated_user>`

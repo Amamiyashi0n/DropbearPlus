@@ -1,6 +1,6 @@
 //! Windows WTS session token switching, LogonUserW, CREATE_BREAKAWAY_FROM_JOB, and desktop launch.
 
-use super::proc::{
+use crate::platform::proc::{
     build_runas_cmdline, proc_search_path, resolve_executable_for_proc, write_proc_output,
     NativeProcOutput, NativeProcSpec, RunasArgs, RunasOutput, SessionInfo,
 };
@@ -313,7 +313,7 @@ fn quote_cmd_arg(s: &str) -> String {
 }
 
 #[cfg(windows)]
-pub(super) fn execute_with_args(args: &RunasArgs, cwd: Option<&Path>) -> RunasOutput {
+pub(in crate::platform) fn execute_with_args(args: &RunasArgs, cwd: Option<&Path>) -> RunasOutput {
     use windows_sys::Win32::Foundation::{
         CloseHandle, GetLastError, SetHandleInformation, GENERIC_READ, HANDLE, HANDLE_FLAG_INHERIT,
         INVALID_HANDLE_VALUE,
@@ -589,7 +589,7 @@ pub(super) fn execute_with_args(args: &RunasArgs, cwd: Option<&Path>) -> RunasOu
 }
 
 #[cfg(windows)]
-pub(super) fn desktop_launch_win(
+pub(in crate::platform) fn desktop_launch_win(
     explicit_sid: Option<u32>,
     expect_user: Option<&str>,
     program: &str,
@@ -739,7 +739,7 @@ pub(super) fn desktop_launch_win(
 
 
 #[cfg(windows)]
-pub(super) fn extract_os_cmdline_tail(skip_tokens: usize) -> Option<String> {
+pub(in crate::platform) fn extract_os_cmdline_tail(skip_tokens: usize) -> Option<String> {
     #[link(name = "kernel32")]
     extern "system" {
         fn GetCommandLineW() -> *const u16;

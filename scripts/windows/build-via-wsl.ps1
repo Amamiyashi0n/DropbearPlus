@@ -16,7 +16,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$repoWin = Split-Path -Parent $PSScriptRoot
+$repoWin = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $repoLinux = '/mnt/' + $repoWin.Substring(0, 1).ToLower() + $repoWin.Substring(2).Replace('\', '/')
 
 $mappedTarget = switch ($Target) {

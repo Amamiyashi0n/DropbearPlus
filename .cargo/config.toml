@@ -1,4 +1,4 @@
-# Cross-compilation linkers shared by root crate (dropbear-plus) and vendor/wsl-bridge.
+# Cross-compilation linkers shared by root crate (dropbear-plus) and vendor/windows/wsl-bridge.
 # All Cargo target artifacts converge into a single cache directory via scripts/build.sh
 # (CARGO_TARGET_DIR=${DROPBEAR_PLUS_BUILD_ROOT:-~/.cache/dropbear-plus}/target).
 

@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 DIST_DIR="$PROJECT_ROOT/dist"
 BUILD_DIR="$PROJECT_ROOT/build"
-WSL_BRIDGE_DIR="$PROJECT_ROOT/vendor/wsl-bridge"
+WSL_BRIDGE_DIR="$PROJECT_ROOT/vendor/windows/wsl-bridge"
 
 # Auto-detect shared /opt/rust toolchain when rustup is not on default PATH.
 if [[ -z "${RUSTUP_HOME:-}" && -d "/opt/rust/rustup" ]]; then

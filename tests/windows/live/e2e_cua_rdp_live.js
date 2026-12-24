@@ -5,7 +5,7 @@
 //
 // Run ONLY on an isolated test host/account:
 //   set RDP_E2E_PASS=<password>
-//   node tests/live/e2e_cua_rdp_live.js --user <isolated_user> [--exe "C:\\Program Files\\DropbearWin\\dropbear-win-x64.exe"]
+//   node tests/windows/live/e2e_cua_rdp_live.js --user <isolated_user> [--exe "C:\\Program Files\\DropbearPlus\\dropbear-plus-windows-x64.exe"]
 
 const cp = require('child_process');
 const fs = require('fs');
@@ -22,7 +22,7 @@ function parseArgs(argv) {
   }
   const password = process.env.RDP_E2E_PASS || '';
   if (!user || !password) {
-    throw new Error('Usage: RDP_E2E_PASS=<pw> node tests/live/e2e_cua_rdp_live.js --user <isolated_user> [--exe <path>]');
+    throw new Error('Usage: RDP_E2E_PASS=<pw> node tests/windows/live/e2e_cua_rdp_live.js --user <isolated_user> [--exe <path>]');
   }
   return { exe, user, password };
 }

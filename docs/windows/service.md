@@ -2,7 +2,7 @@
 
 `DropbearPlus` 在 Windows 上可以前台运行，也可以由 Windows SCM 作为服务运行（默认服务名 `DropbearPlus`，安装目录 `C:\Program Files\DropbearPlus`，数据目录 `C:\ProgramData\DropbearPlus`）。SSH 账号独立于 Windows 账号，服务默认以 LocalSystem 身份执行。用 `__dropbear_plus_probe__` 核对实际 Windows 身份。
 
-Linux 端的 `systemd` 服务与 `SCM_RIGHTS` 热升级请见 [linux-service.md](linux-service.md)。
+Linux 端的 `systemd` 服务与 `SCM_RIGHTS` 热升级请见 [../linux/service.md](../linux/service.md)。
 
 ## 双击启动与故障排查
 
@@ -64,7 +64,7 @@ Start-Service DropbearWin
 
 刷新入口成功后才清理安装目录顶层的旧版文件。仅删除主程序与已知入口的指定格式 `.prev` 备份，以及与已知 SHA-256 匹配的旧启动器、broker、host、helper 和 node_repl。跳过子目录、重解析点和内容不匹配的文件。被占用的文件记录到 pending，下次维护重试。安装输出、服务日志及热升级的 `install_maintenance.install_cleanup` 提供清理记录。旧版 Supervisor 的兼容维护结果见 service.log。
 
-此清理不会递归移除旧运行时目录、用户资料或仓库中的 vendor/cua。原有的 Codex notify 修复逻辑仍会处理旧版 cua-amiya-helper.exe 的通知包装。原有便携版迁移流程在满足条件时仍会清理便携副本及已迁移的数据文件。
+此清理不会递归移除旧运行时目录、用户资料或仓库中的 vendor/windows/cua。原有的 Codex notify 修复逻辑仍会处理旧版 cua-amiya-helper.exe 的通知包装。原有便携版迁移流程在满足条件时仍会清理便携副本及已迁移的数据文件。
 
 ## 热升级与卸载
 

@@ -7,12 +7,13 @@
 //! - Pure-Rust CDP Browser/Tab engine (`cua_cdp`)
 //! - Transparent cross-session WTS execution from Session 0 (`LocalSystem`) into active desktop
 
-pub(crate) mod ax;
-pub(crate) mod cdp;
 pub mod entry;
-pub mod overlay;
-pub mod rdp;
-pub mod screenshot;
+pub mod windows;
+
+pub(crate) use windows::ax;
+#[cfg(windows)]
+pub(crate) use windows::cdp;
+pub use windows::{overlay, rdp, screenshot};
 
 #[cfg(windows)]
 use self::{ax as cua_ax, cdp as cua_cdp};

@@ -2,8 +2,8 @@
 /build/
 /dist/
 /target/
-/vendor/wsl-bridge/dist/
-/vendor/wsl-bridge/target/
+/vendor/windows/wsl-bridge/dist/
+/vendor/windows/wsl-bridge/target/
 /vendor/copyparty/
 /release-notes.md
 /dropbear-plus-data/
@@ -20,12 +20,12 @@ __pycache__/
 *.bak*
 
 # Include the complete vendored CUA tree, including bundled binaries.
-!/vendor/cua/
-!/vendor/cua/**
+!/vendor/windows/cua/
+!/vendor/windows/cua/**
 
 # Local runtime state from the historical CUA desktop profile.
-/vendor/cua/amiya-home/.sandbox/
-/vendor/cua/amiya-home/tmp/
-/vendor/cua/amiya-home/*.sqlite*
-/vendor/cua/amiya-home/config.toml
-/vendor/cua/amiya-home/installation_id
+/vendor/windows/cua/amiya-home/.sandbox/
+/vendor/windows/cua/amiya-home/tmp/
+/vendor/windows/cua/amiya-home/*.sqlite*
+/vendor/windows/cua/amiya-home/config.toml
+/vendor/windows/cua/amiya-home/installation_id

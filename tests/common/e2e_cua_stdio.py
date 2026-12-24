@@ -97,7 +97,7 @@ def exercise_embedded(source):
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        raise SystemExit("usage: python3 tests/e2e_cua_stdio.py BINARY [...]")
+        raise SystemExit("usage: python3 tests/common/e2e_cua_stdio.py BINARY [...]")
     for item in sys.argv[1:]:
         path = Path(item).resolve(strict=True)
         exercise_embedded(path)

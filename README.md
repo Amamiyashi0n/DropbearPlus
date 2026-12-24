@@ -6,7 +6,7 @@
 
 ---
 
-[目录结构](docs/README.md) · [原生 MCP](docs/agent-mcp.md) · [Linux 服务与热升级](docs/linux-service.md) · [Windows 服务与热升级](docs/windows-service.md) · [Windows CUA](docs/cua-windows.md)
+[目录结构](docs/README.md) · [原生 MCP](docs/common/agent-mcp.md) · [Linux 服务与热升级](docs/linux/service.md) · [Windows 服务与热升级](docs/windows/service.md) · [Windows CUA](docs/windows/cua.md)
 
 ## 平台能力矩阵
 
@@ -104,8 +104,8 @@ ssh user@host bg --log /tmp/job.log "sleep 10 && echo done"
 需要 Python 3 和 `paramiko`：
 
 ```bash
-python3 tests/e2e_native.py ./dist/dropbear-plus-linux-x64-*
-python3 tests/e2e_cua_stdio.py ./dist/dropbear-plus-linux-x64-*
+python3 tests/common/e2e_native.py ./dist/dropbear-plus-linux-x64-*
+python3 tests/common/e2e_cua_stdio.py ./dist/dropbear-plus-linux-x64-*
 ```
 
 ## 仓库目录结构
@@ -117,14 +117,16 @@ python3 tests/e2e_cua_stdio.py ./dist/dropbear-plus-linux-x64-*
 | `src/core/` | 版本标识、跨平台路径与环境变量兼容层 |
 | `src/cli/` | 统一命令行路由与多名称 shim 分发 |
 | `src/ssh/` | SSH2 认证、会话、POSIX/Windows 命令执行、SFTP v3、SCP (`-z`) 与 DBX |
-| `src/platform/` | OS 抽象层（`sysinfo_{linux,windows}`、`proc_{linux,windows}`、`wsl`） |
-| `src/service/` | 服务与生命周期管理（`linux/` systemd + `SCM_RIGHTS` 热升级，`windows/` SCM + Named Pipe 热升级，`port22`） |
-| `src/qjs/` | QuickJS-NG 引擎、内嵌 JS 模块、`rustls`/WinHTTP HTTPS 与 CUA REPL |
+| `src/platform/` | 跨平台 OS 抽象层（`linux/` + `windows/`，含 `proc`、`sysinfo`、`wsl`） |
+| `src/service/` | 服务与热升级（`linux/` systemd + `SCM_RIGHTS`，`windows/` SCM + Named Pipe，`port22`） |
+| `src/qjs/` | QuickJS-NG 引擎、内嵌 JS 模块、`net/{linux,windows}`（`rustls` / WinHTTP）与 CUA REPL |
 | `src/copyparty/` | 内嵌纯 Rust `copyparty` HTTP/WebDAV/`up2k` 文件服务与前端资源 |
 | `src/agent/` | 跨平台 Agent 自发现、Skill 索引与 stdio MCP 服务端 |
-| `src/cua/` | Windows 原生桌面/UIAutomation/CDP/RDP/截图引擎（仅 Windows 支持） |
+| `src/cua/` | 跨平台协议外壳与 `windows/` 专属桌面/UIAutomation/CDP/RDP/截图引擎（仅 Windows 支持） |
 | `skills/dropbear-plus/` | 编译期内嵌的跨平台操作指南与主题文档 |
-| `scripts/` · `tests/` · `docs/` | 跨平台构建脚本、回环 E2E 测试与架构文档 |
-| `vendor/` | Windows 伴随工程 `wsl-bridge` 与历史参考包 `cua` |
+| `docs/` | 分层文档：`common/` · `linux/` · `windows/` |
+| `scripts/` | 统一入口 `build.sh` 与平台目录 `linux/` · `windows/` |
+| `tests/` | 分层测试：`common/`（跨平台回环）· `windows/live/`（Windows 隔离实机） |
+| `vendor/` | 平台归属伴随包：`windows/wsl-bridge/` · `windows/cua/` |
 
 许可与版权见 [LICENSE](LICENSE) 与 [LICENSES/](LICENSES/)。

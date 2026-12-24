@@ -7,7 +7,7 @@ use std::env;
 pub const SERVER_VERSION: &str = version::SERVER_VERSION;
 pub const EMBEDDED_SKILL_MD: &str = include_str!("../../skills/dropbear-plus/SKILL.md");
 pub const EMBEDDED_WSL_SKILL_MD: &str =
-    include_str!("../../vendor/wsl-bridge/skills/wsl-bridge/SKILL.md");
+    include_str!("../../vendor/windows/wsl-bridge/skills/wsl-bridge/SKILL.md");
 pub const EMBEDDED_MCP_JSON: &str = include_str!("agent-mcp.json");
 
 pub mod mcp;

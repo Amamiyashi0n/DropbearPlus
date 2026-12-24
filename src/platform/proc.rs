@@ -369,7 +369,7 @@ fn run_desktop_launch_inner(cli_args: &[String], emit_json: bool) -> i32 {
 
     #[cfg(windows)]
     {
-        match super::proc_windows::desktop_launch_win(
+        match super::windows::proc::desktop_launch_win(
             session_id,
             expect_user.as_deref(),
             program,
@@ -406,14 +406,14 @@ fn run_desktop_launch_inner(cli_args: &[String], emit_json: bool) -> i32 {
 }
 
 #[cfg(windows)]
-pub use super::proc_windows::{list_sessions, run_native_proc};
+pub use super::windows::proc::{list_sessions, run_native_proc};
 #[cfg(windows)]
-use super::proc_windows::{execute_with_args, extract_os_cmdline_tail};
+use super::windows::proc::{execute_with_args, extract_os_cmdline_tail};
 
 #[cfg(not(windows))]
-pub use super::proc_linux::{list_sessions, run_native_proc};
+pub use super::linux::proc::{list_sessions, run_native_proc};
 #[cfg(not(windows))]
-use super::proc_linux::{execute_with_args, extract_os_cmdline_tail};
+use super::linux::proc::{execute_with_args, extract_os_cmdline_tail};
 
 #[cfg(any(test, windows))]
 pub(super) fn build_runas_cmdline(command: &str) -> String {

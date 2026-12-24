@@ -18,13 +18,13 @@ pub struct RuntimeSecurity {
 }
 
 #[cfg(windows)]
-pub use super::sysinfo_windows::{
+pub use super::windows::sysinfo::{
     cpuinfo_output, discover_tools, diskinfo_output, live_path, meminfo_output, runtime_security,
     uname_output,
 };
 
 #[cfg(not(windows))]
-pub use super::sysinfo_linux::{
+pub use super::linux::sysinfo::{
     cpuinfo_output, discover_tools, diskinfo_output, live_path, meminfo_output, runtime_security,
     uname_output,
 };

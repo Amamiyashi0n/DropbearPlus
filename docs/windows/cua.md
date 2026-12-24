@@ -21,7 +21,7 @@ Windows 发布包为 `dropbear-plus-windows-x64-<ver>.exe` 与 `dropbear-plus-wi
 
 ## 运行时模块
 
-- `src/cua/entry.rs`：`cua-mcp.exe` 硬链接入口。
-- `src/cua/{mod,ax,cdp,overlay,rdp,screenshot}.rs`：Win32 / UIAutomation / CDP / 遮罩 / 回环 RDP / GDI 截图实现。
+- `src/cua/mod.rs`、`src/cua/entry.rs`：跨平台 CLI/JSON/协议外壳与 `cua-mcp.exe` 硬链接入口（Linux 上返回 Windows-only 错误）。
+- `src/cua/windows/{mod,ax,cdp,overlay,rdp,screenshot}.rs`：Windows 原生 Win32 / UIAutomation / CDP / 遮罩 / 回环 RDP / GDI 截图实现。
 - `src/qjs/cua_repl.rs`：每连接独立 QuickJS REPL、目标会话选择与超时中断恢复。
 - `src/agent/mcp.rs`：JSON-RPC 2.0 stdio MCP 服务（`js`、`js_reset`、`js_add_node_module_dir`、`turn_ended`）。

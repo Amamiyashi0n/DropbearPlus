@@ -1,7 +1,7 @@
 //! Linux / POSIX process orchestration: session listing, detached `bg` (setsid),
 //! `runas-user` (direct uid/gid switch as root or non-interactive sudo), and native proc exec.
 
-use super::proc::{
+use crate::platform::proc::{
     proc_search_path, resolve_executable_for_proc, write_proc_output, NativeProcOutput,
     NativeProcSpec, RunasArgs, RunasOutput, SessionInfo,
 };
@@ -214,7 +214,7 @@ fn open_log_file(path: &str, cwd: &Path) -> Result<(PathBuf, fs::File), String> 
     Ok((p, file))
 }
 
-pub(super) fn execute_with_args(args: &RunasArgs, cwd: Option<&Path>) -> RunasOutput {
+pub(in crate::platform) fn execute_with_args(args: &RunasArgs, cwd: Option<&Path>) -> RunasOutput {
     let target = match resolve_target_user(args) {
         Ok(t) => t,
         Err(e) => {
@@ -351,7 +351,7 @@ pub(super) fn execute_with_args(args: &RunasArgs, cwd: Option<&Path>) -> RunasOu
     }
 }
 
-pub(super) fn extract_os_cmdline_tail(_skip_tokens: usize) -> Option<String> {
+pub(in crate::platform) fn extract_os_cmdline_tail(_skip_tokens: usize) -> Option<String> {
     None
 }
 
