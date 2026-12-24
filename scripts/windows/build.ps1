@@ -429,8 +429,9 @@ try {
     $isDirty = $gitRev.EndsWith('.dirty')
     $commit = if ($isDirty) { $gitRev.Substring(0, $gitRev.Length - 6) } else { $gitRev }
     $meta = if ($isDirty) { "$($commit.Substring(0, 8)).dirty" } else { $commit.Substring(0, 8) }
-    $version = "$pkgVer.git$meta"
-    $serverVersion = "DropbearPlus-$version"
+    $semver = "$pkgVer+git.$meta"
+    $fileVersion = "$pkgVer-git.$meta"
+    $serverVersion = "DropbearPlus-$semver"
 
     $bridgeBytes = $null
     if ($embedBridgePath) {
@@ -462,7 +463,7 @@ try {
         if (-not (Test-Path -LiteralPath $builtExe)) {
             throw "Expected output binary not found: $builtExe"
         }
-        $finalName = "dropbear-plus-windows-$arch-$version.exe"
+        $finalName = "dropbear-plus-windows-$arch-$fileVersion.exe"
         $stageExe = Join-Path $stageDir $finalName
         Copy-Item -LiteralPath $builtExe -Destination $stageExe -Force
 
@@ -507,6 +508,9 @@ try {
 
     $manifest = [ordered]@{
         builtAtUtc    = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ')
+        version       = $pkgVer
+        semver        = $semver
+        fileVersion   = $fileVersion
         serverVersion = $serverVersion
         gitCommit     = $commit
         dirty         = $isDirty

@@ -632,8 +632,9 @@ dirty = rev.endswith(".dirty")
 commit = rev.removesuffix(".dirty")
 pkg_ver = re.search(r'^version\s*=\s*"([^"]+)"', pathlib.Path("Cargo.toml").read_text(), re.M)[1]
 meta = f"{commit[:8]}.dirty" if dirty else commit[:8]
-version = f"{pkg_ver}.git{meta}"
-server_version = f"DropbearPlus-{version}"
+semver = f"{pkg_ver}+git.{meta}"
+file_version = f"{pkg_ver}-git.{meta}"
+server_version = f"DropbearPlus-{semver}"
 
 stage = pathlib.Path(sys.argv[1])
 bridge_path = sys.argv[2]
@@ -655,7 +656,7 @@ artifacts = []
 for t in targets:
     raw_name, os_name, arch, ext, magic = SPEC[t]
     source = stage / raw_name
-    final_name = f"dropbear-plus-{os_name}-{arch}-{version}{ext}"
+    final_name = f"dropbear-plus-{os_name}-{arch}-{file_version}{ext}"
     data = source.read_bytes()
     if not data.startswith(magic):
         raise SystemExit(f"{raw_name} does not start with expected magic {magic!r}")
@@ -686,6 +687,9 @@ for t in targets:
 
 manifest = {
     "builtAtUtc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+    "version": pkg_ver,
+    "semver": semver,
+    "fileVersion": file_version,
     "serverVersion": server_version,
     "gitCommit": commit,
     "dirty": dirty,

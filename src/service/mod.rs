@@ -59,16 +59,19 @@ pub enum ServiceInstallState {
 // Only normalize our own release filenames. Custom portable names are preserved.
 #[cfg(any(windows, test))]
 pub(crate) fn installed_filename(filename: &str) -> &str {
-    let version = crate::agent::SERVER_VERSION.trim_start_matches("DropbearPlus-");
+    use crate::core::version;
+    let legacy_ver = format!("{}.git{}", version::PKG_VERSION, version::BUILD_META);
     for (arch, stable) in [
         ("x64", "dropbear-plus-windows-x64.exe"),
         ("x86", "dropbear-plus-windows-x86.exe"),
     ] {
-        if filename.eq_ignore_ascii_case(&format!("dropbear-plus-windows-{arch}-{version}.exe"))
-            || filename.eq_ignore_ascii_case(&format!("dropbear-plus-{arch}-{version}.exe"))
-            || filename.eq_ignore_ascii_case(&format!("dropbear-win-{arch}-{version}.exe"))
-        {
-            return stable;
+        for ver in [version::FILE_VERSION, version::SEMVER, legacy_ver.as_str()] {
+            if filename.eq_ignore_ascii_case(&format!("dropbear-plus-windows-{arch}-{ver}.exe"))
+                || filename.eq_ignore_ascii_case(&format!("dropbear-plus-{arch}-{ver}.exe"))
+                || filename.eq_ignore_ascii_case(&format!("dropbear-win-{arch}-{ver}.exe"))
+            {
+                return stable;
+            }
         }
     }
     filename
@@ -770,19 +773,24 @@ mod tests {
 
     #[test]
     fn release_names_install_to_stable_paths() {
-        let version = crate::agent::SERVER_VERSION.trim_start_matches("DropbearPlus-");
+        use crate::core::version;
+        let legacy_ver = format!("{}.git{}", version::PKG_VERSION, version::BUILD_META);
         for arch in ["x64", "x86"] {
-            let portable = format!("dropbear-plus-windows-{arch}-{version}.exe");
-            assert_eq!(
-                installed_filename(&portable),
-                format!("dropbear-plus-windows-{arch}.exe")
-            );
-            let legacy = format!("dropbear-win-{arch}-{version}.exe");
-            assert_eq!(
-                installed_filename(&legacy),
-                format!("dropbear-plus-windows-{arch}.exe")
-            );
+            for ver in [version::FILE_VERSION, version::SEMVER, legacy_ver.as_str()] {
+                let portable = format!("dropbear-plus-windows-{arch}-{ver}.exe");
+                assert_eq!(
+                    installed_filename(&portable),
+                    format!("dropbear-plus-windows-{arch}.exe")
+                );
+                let legacy = format!("dropbear-win-{arch}-{ver}.exe");
+                assert_eq!(
+                    installed_filename(&legacy),
+                    format!("dropbear-plus-windows-{arch}.exe")
+                );
+            }
         }
+        assert!(version::SEMVER.contains("+git."));
+        assert!(version::FILE_VERSION.contains("-git."));
         assert_eq!(installed_filename("custom.exe"), "custom.exe");
     }
 

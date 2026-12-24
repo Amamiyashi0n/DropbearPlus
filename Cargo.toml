@@ -1,6 +1,6 @@
 [package]
 name = "dropbear-plus"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2021"
 default-run = "dropbear-plus"
 description = "DropbearPlus — Cross-platform (Windows & Linux) single-binary Rust SSH2/SFTP/SCP/HTTP(copyparty) server with embedded QuickJS-NG, stdio MCP, in-binary Skills, zero-downtime hot-upgrade, and Windows CUA"

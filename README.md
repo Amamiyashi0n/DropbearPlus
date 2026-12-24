@@ -2,7 +2,7 @@
 
 `DropbearPlus` 是基于 **Rust**（`russh` + `tokio` + `rquickjs`）构建的跨平台（**Windows & Linux**）单二进制 SSH2 / SFTP v3 / SCP / HTTP（内嵌 `copyparty`）服务端，内置 QuickJS-NG（`qjs`）、原生 stdio MCP（`--mcp`）、编译期内嵌 Skill、滚动零停机热升级（`--hot-upgrade`）以及 Windows 原生跨会话 CUA 桌面控制（`--cua-mcp` / `cua` / `rdp` / `screenshot`，**当前仅 Windows 支持**）。
 
-版本格式为 `DropbearPlus-0.1.0.git<提交号前8位>`，由 `--version`、SSH 横幅、MCP 与构建清单共享。
+版本遵循 **SemVer 2.0.0** 构建元数据规范：核心版本自 `0.0.1` 起，完整版本串为 `0.0.1+git.<提交号前8位>`（开发未提交工作区为 `0.0.1+git.<提交号前8位>.dirty`），由 `--version`、SSH 横幅（`SSH-2.0-DropbearPlus-0.0.1+git.<提交号前8位>`，符合 RFC 4253）、MCP 与 `build-manifest.json`（`semver` / `serverVersion`）共享；因 GitHub Releases 会把上传文件名中的 `+` 替换为 `.`，发布产物文件名统一使用 `0.0.1-git.<提交号前8位>`（Git tag 为 `v0.0.1`）。
 
 ---
 
