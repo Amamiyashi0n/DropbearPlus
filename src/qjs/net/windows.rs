@@ -1,7 +1,6 @@
 //! Windows HTTP/HTTPS backend via native WinHTTP (TLS 1.2/1.3 & system proxy).
 
 use super::{parse_http_url, parse_response_headers, HttpResp};
-use std::collections::HashMap;
 
 fn to_wide(s: &str) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;

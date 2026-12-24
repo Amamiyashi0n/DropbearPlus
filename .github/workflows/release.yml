@@ -32,10 +32,14 @@ jobs:
               apt-get update -qq
               apt-get install -y -qq --no-install-recommends \
                 build-essential musl-tools python3 ca-certificates curl file git \
-                gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
                 gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
                 gcc-mingw-w64-i686 binutils-mingw-w64-i686 \
                 clang libclang-dev
+              mkdir -p /opt/sdk
+              curl -fsSL --retry 3 https://musl.cc/aarch64-linux-musl-cross.tgz -o /tmp/aarch64-linux-musl-cross.tgz
+              tar -xzf /tmp/aarch64-linux-musl-cross.tgz -C /opt/sdk
+              ln -sfn /opt/sdk/aarch64-linux-musl-cross /opt/sdk/aarch64-linux-musl
+              rm -f /tmp/aarch64-linux-musl-cross.tgz
               git config --global --add safe.directory /work
               curl -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh
               sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain stable \
@@ -45,6 +49,7 @@ jobs:
                 --target i686-pc-windows-gnu
               export PATH="/root/.cargo/bin:${PATH}"
               export DROPBEAR_PLUS_BUILD_ROOT=/tmp/dropbear-plus-build
+              bash scripts/build.sh --check-env --target all
               bash scripts/build.sh --test --target all --jobs "$(nproc)"
             '
           ls -la dist/
@@ -70,12 +75,14 @@ jobs:
               "- **Embedded CUA & WSL Bridge (Windows-only)**: Native cross-session Win32/UIAutomation/CDP automation (`--cua-mcp`), loopback RDP self-healing, and embedded `wsl-bridge` on Windows builds.",
               "",
               "### Artifacts & SHA-256",
-              "| File | OS | Arch | CUA | Size (bytes) | SHA-256 |",
-              "| --- | --- | --- | --- | ---: | --- |",
+              "| File | OS | Arch | Toolchain | CUA | WSL Bridge | Size (bytes) | SHA-256 |",
+              "| --- | --- | --- | --- | --- | --- | ---: | --- |",
           ]
           for a in manifest["artifacts"]:
               cua = "Yes" if a.get("cuaSupported") else "No (Win-only)"
-              lines.append(f"| `{a['file']}` | `{a['os']}` | `{a['architecture']}` | {cua} | {a['bytes']:,} | `{a['sha256']}` |")
+              wsl = "Yes" if a.get("wslBridgeEmbedded") else "No"
+              tc = a.get("toolchain", "")
+              lines.append(f"| `{a['file']}` | `{a['os']}` | `{a['architecture']}` | `{tc}` | {cua} | {wsl} | {a['bytes']:,} | `{a['sha256']}` |")
           pathlib.Path("release-notes.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
           PYEOF
           cat release-notes.md

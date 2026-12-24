@@ -16,9 +16,16 @@ DropbearPlus is a cross-platform (**Windows & Linux**) single-binary SSH2 / SFTP
 2. **File Transfer**: Prefer `dropbear_copyparty` / `copyparty`; fall back to `scp -z` or `sftp`.
 3. **Scripting & Shell**: Prefer `dropbear_qjs` (`qjs -`) for file edits, JSON/TOML, HTTPS, and exact-argv process control; use `dropbear_exec` for native POSIX shell (Linux) or Windows shell / `dropbear_wsl` (Windows).
 
-## Build & Test (Single Unified Cache: `~/.cache/dropbear-plus/target`)
+## Build & Test (Three First-Class Workflows)
+See [docs/common/building.md](docs/common/building.md) and [scripts/README.md](scripts/README.md):
 ```bash
-./scripts/build.sh --test-only               # Host unit tests only
-./scripts/build.sh --test --target linux-x64 # Host unit tests + static Linux x64 release
-./scripts/build.sh --test --target all       # Host unit tests + Linux x64/arm64 + Windows x64/x86
+./scripts/linux/build.sh --test                     # Linux -> Linux (single unified cache)
+./scripts/windows/build-from-linux.sh --test        # Linux -> Windows (MinGW-w64 cross)
+./scripts/build.sh --check-env --target all         # Inspect toolchains/targets
+./scripts/build.sh --test-only                      # Host unit tests only
+./scripts/build.sh --test --target all              # Linux x64/arm64 + Windows x64/x86
+```
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows\build.ps1 -CheckEnv -Target windows
+powershell -ExecutionPolicy Bypass -File scripts\windows\build.ps1 -Test -Target win-x64 -BuildWslBridge
 ```

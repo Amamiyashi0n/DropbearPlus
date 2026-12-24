@@ -8,7 +8,12 @@ DropbearPlus is a cross-platform (**Windows & Linux**) single-binary SSH2 / SFTP
 
 ## Build & Test
 ```bash
+./scripts/linux/build.sh --test
+./scripts/windows/build-from-linux.sh --test
+./scripts/build.sh --check-env --target all
 ./scripts/build.sh --test-only
-./scripts/build.sh --test --target linux-x64
 ./scripts/build.sh --test --target all
+```
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows\build.ps1 -Test -Target win-x64 -BuildWslBridge
 ```

@@ -34,7 +34,7 @@ if ($AllowDirty) { $flags += '--allow-dirty' }
 $flagStr = $flags -join ' '
 $bashCmd = "set -euo pipefail; cd '$repoLinux'; bash scripts/build.sh $flagStr"
 
-Write-Output "=== DropbearPlus Unified Build (Single WSL Cache) ==="
+Write-Output "=== DropbearPlus Windows->WSL Delegated Cross-Build (for native Windows build, use scripts/windows/build.ps1) ==="
 Write-Output "  Repo  : $repoWin ($repoLinux)"
 Write-Output "  Flags : $flagStr"
 

@@ -189,10 +189,16 @@ fn main() {
     println!("cargo:rerun-if-env-changed=DROPBEAR_PLUS_WSL_BRIDGE");
     println!("cargo:rerun-if-env-changed=DROPBEAR_WSL_BRIDGE");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        if let Some(path) = env::var_os("DROPBEAR_PLUS_WSL_BRIDGE")
-            .or_else(|| env::var_os("DROPBEAR_WSL_BRIDGE"))
-        {
+        let maybe_path = env::var_os("DROPBEAR_PLUS_WSL_BRIDGE")
+            .filter(|v| !v.is_empty())
+            .or_else(|| env::var_os("DROPBEAR_WSL_BRIDGE").filter(|v| !v.is_empty()));
+        if let Some(path) = maybe_path {
             let bridge = PathBuf::from(path);
+            assert!(
+                bridge.is_file(),
+                "DROPBEAR_PLUS_WSL_BRIDGE points to missing file: {}",
+                bridge.display()
+            );
             println!("cargo:rerun-if-changed={}", bridge.display());
             fs::copy(&bridge, &out_bin).expect("failed to embed wsl-bridge");
             println!("cargo:rustc-cfg=has_embedded_wsl_bridge");

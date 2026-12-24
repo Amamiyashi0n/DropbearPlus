@@ -15,13 +15,19 @@
 All host unit tests (`cargo test --lib --bins`), Linux targets (`linux-x64`, `linux-arm64`), `vendor/windows/wsl-bridge`, and Windows targets (`win-x64`, `win-x86`) share **one unified Cargo cache** at `${DROPBEAR_PLUS_BUILD_ROOT:-~/.cache/dropbear-plus}/target`.
 
 ```bash
+# Check toolchain readiness for all build matrices
+./scripts/build.sh --check-env --target all
+
 # Host unit tests only
 ./scripts/build.sh --test-only
 
-# Host unit tests + Linux x64 release binary (static musl if musl-gcc present, else gnu)
-./scripts/build.sh --test --target linux-x64
+# Linux -> Linux (static musl if musl-gcc present, else gnu)
+./scripts/linux/build.sh --test
 
-# Host unit tests + full Linux + Windows release build
+# Linux -> Windows cross-compilation (MinGW-w64)
+./scripts/windows/build-from-linux.sh --test
+
+# Unified full Linux + Windows release build
 ./scripts/build.sh --test --target all
 
 # Local dev build without committing first
@@ -29,7 +35,11 @@ All host unit tests (`cargo test --lib --bins`), Linux targets (`linux-x64`, `li
 ```
 
 ```powershell
-# Windows PowerShell wrapper (delegates to scripts/build.sh via WSL)
+# Native Windows -> Windows build (no WSL required; -Toolchain auto|msvc|gnu)
+powershell -ExecutionPolicy Bypass -File scripts\windows\build.ps1 -CheckEnv -Target windows
+powershell -ExecutionPolicy Bypass -File scripts\windows\build.ps1 -Test -Target win-x64 -BuildWslBridge
+
+# Optional: Windows delegating cross-build into WSL (calls scripts/build.sh)
 powershell -ExecutionPolicy Bypass -File scripts/windows/build-via-wsl.ps1 -TestOnly
 powershell -ExecutionPolicy Bypass -File scripts/windows/build-via-wsl.ps1 -Test -Target all -Deploy
 ```

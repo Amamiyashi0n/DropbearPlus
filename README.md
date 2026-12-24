@@ -6,7 +6,7 @@
 
 ---
 
-[目录结构](docs/README.md) · [原生 MCP](docs/common/agent-mcp.md) · [Linux 服务与热升级](docs/linux/service.md) · [Windows 服务与热升级](docs/windows/service.md) · [Windows CUA](docs/windows/cua.md)
+[目录结构](docs/README.md) · [多平台构建](docs/common/building.md) · [原生 MCP](docs/common/agent-mcp.md) · [Linux 服务与热升级](docs/linux/service.md) · [Windows 服务与热升级](docs/windows/service.md) · [Windows CUA](docs/windows/cua.md)
 
 ## 平台能力矩阵
 
@@ -86,18 +86,29 @@ ssh user@host bg --log /tmp/job.log "sleep 10 && echo done"
 所有目标共用统一单缓存 `${DROPBEAR_PLUS_BUILD_ROOT:-~/.cache/dropbear-plus}/target`：
 
 ```bash
-# 运行宿主机单元测试
+# 1. Linux 编译 Linux（宿主机单测 + linux-x64）
+./scripts/linux/build.sh --test
+
+# 2. Linux 交叉编译 Windows（win-x64 + win-x86，含内嵌 wsl-bridge）
+./scripts/windows/build-from-linux.sh --check-env
+./scripts/windows/build-from-linux.sh --test
+
+# 3. 单命令全平台 / 环境自检 / 仅单测
+./scripts/build.sh --check-env --target all
 ./scripts/build.sh --test-only
-
-# 构建当前 Linux 静态发布包（含单测）
-./scripts/build.sh --test --target linux-x64
-
-# 交叉编译全平台（Linux x64/arm64 + Windows x64/x86，需对应目标工具链）
 ./scripts/build.sh --test --target all
 
 # 本地开发期允许未提交变更构建（仅调试用）
 ./scripts/build.sh --target linux-x64 --allow-dirty
 ```
+
+```powershell
+# 4. Windows 原生编译 Windows（无需 WSL，支持 -Toolchain auto|msvc|gnu）
+powershell -ExecutionPolicy Bypass -File scripts\windows\build.ps1 -CheckEnv -Target windows
+powershell -ExecutionPolicy Bypass -File scripts\windows\build.ps1 -Test -Target win-x64 -BuildWslBridge
+```
+
+详见 [docs/common/building.md](docs/common/building.md)。
 
 ### 端到端回环测试（Linux & Windows）
 

@@ -20,12 +20,12 @@ mod scm {
     use crate::service::{
         build_service_binary_path, build_uninstall_cmd, classify_create_error,
         classify_delete_poll_error, classify_delete_poll_open, default_install_dir,
-        ensure_cli_shims_in_dir, installed_filename, migrate_data_files_strict,
-        paths_equivalent, prompt_text_for_state, publish_executable, purge_known_data_files,
-        read_yes_confirmation, refresh_installed_cli, rollback_files,
-        sanitize_all_codex_configs_on_host, sibling_stage_path, CLI_SHIM_CMDS, CLI_SHIM_EXES,
-        DEFAULT_SERVICE_NAME, INSTALLED_MARKER_FILE, InstallOptions, KNOWN_DATA_FILES,
-        ScmPollOutcome, ServiceInstallState, UNINSTALL_SCRIPT_FILE,
+        installed_filename, migrate_data_files_strict, paths_equivalent,
+        prompt_text_for_state, purge_known_data_files, read_yes_confirmation,
+        refresh_installed_cli, rollback_files, sanitize_all_codex_configs_on_host,
+        sibling_stage_path, CLI_SHIM_CMDS, CLI_SHIM_EXES, DEFAULT_SERVICE_NAME,
+        INSTALLED_MARKER_FILE, InstallOptions, KNOWN_DATA_FILES, ScmPollOutcome,
+        ServiceInstallState, SERVICE_DISPLAY_NAME, UNINSTALL_SCRIPT_FILE,
     };
     use std::ffi::OsStr;
     use std::fs;

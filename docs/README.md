@@ -1,6 +1,6 @@
 # DropbearPlus 仓库目录结构与维护入口
 
-[项目首页](../README.md) · [原生 MCP](common/agent-mcp.md) · [Linux 服务](linux/service.md) · [Windows 服务](windows/service.md) · [Windows CUA](windows/cua.md)
+[项目首页](../README.md) · [多平台构建](common/building.md) · [原生 MCP](common/agent-mcp.md) · [Linux 服务](linux/service.md) · [Windows 服务](windows/service.md) · [Windows CUA](windows/cua.md)
 
 仓库全层级（`src/platform/`、`src/service/`、`src/qjs/net/`、`src/cua/`、`docs/`、`scripts/`、`tests/`、`vendor/`）均按 **通用层（`common` / 模块根）+ `linux/` + `windows/`** 的对称多平台规则组织。
 
@@ -51,13 +51,14 @@ DropbearPlus/
 ├── skills/dropbear-plus/            编译期内嵌的跨平台操作 Skill 与主题文档
 ├── docs/
 │   ├── README.md                    本导航与目录说明
-│   ├── common/                      agent-mcp.md
+│   ├── common/                      building.md / agent-mcp.md
 │   ├── linux/                       service.md
 │   └── windows/                     service.md / cua.md
 ├── scripts/
+│   ├── README.md                    三条构建链路说明
 │   ├── build.sh                     统一多平台构建与测试驱动（CI 与各平台共用入口）
-│   ├── linux/                       build.sh（Linux 快捷封装）
-│   └── windows/                     build-via-wsl.ps1 / build-cross.sh（兼容入口）
+│   ├── linux/                       build.sh（Linux → Linux）
+│   └── windows/                     build.ps1（Windows → Windows 原生） / build-from-linux.sh（Linux → Windows） / build-via-wsl.ps1（Windows → WSL） / build-cross.sh（兼容入口）
 ├── tests/
 │   ├── README.md                    测试分层说明
 │   ├── common/                      e2e_native.py / e2e_cua_stdio.py
